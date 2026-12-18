@@ -128,6 +128,8 @@ export type HeldTurn = {
   catalog: readonly CatalogCompany[];
   /** `demo`, `free` (the deployment's own model) or the User's provider. */
   voice?: boolean | undefined;
+  /** Read-only inference cancellation, never an operation rollback. */
+  modelSignal?: AbortSignal | undefined;
   provider: string;
   modelConfig: {
     apiKey: string | undefined;
@@ -161,6 +163,7 @@ export type HeldTurn = {
    * no reading was asked.
    */
   read?: () => Promise<Reading | null | undefined>;
+  localReading?: "addressed" | "signed-out";
   /** Check typed commands before setting up the routed Company's tools. */
   commands?: true;
   /** Whether the reading lists a change whose outcome it could name. */
@@ -448,6 +451,7 @@ export const turnState = (connection: Connection | undefined, run: Run) => ({
   ...signInHint(run, connection),
   sessionId: connection?.sessionId,
   signedIn: !!connection?.accountToken && !connection.accountUnavailable,
+  ...(connection?.auth ? { authPending: true } : {}),
   scopes: connection?.scopes,
   recovery: connection?.accountUnavailable
     ? accountUnavailableNotice

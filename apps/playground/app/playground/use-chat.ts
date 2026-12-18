@@ -4,7 +4,8 @@
  * streams in sentence by sentence; and the Error row's "Try again".
  */
 import type { FormEvent } from "react";
-import { isOperationState } from "@poppy-lab/pap-agent/ui";
+import { isLocalCompany } from "@poppy-lab/pap-core";
+import { isOperationState, needsYou } from "@poppy-lab/pap-agent/ui";
 import { pageSay } from "@/lib/page-lines";
 import { turnstileToken } from "../turnstile";
 import type { Choice, Message } from "./companies";
@@ -13,6 +14,7 @@ import { turnMessages } from "./answers";
 import { confirmedPreDispatch, decisionRetryAt } from "./decision-recovery";
 import {
   isChatReply,
+  isNativeDisclosure,
   readAnswer,
   withDelta,
   withoutStreamed,
@@ -21,6 +23,7 @@ import {
   choiceMayAskModel,
   decisionRef,
   openQuestion,
+  proposalRef,
   signInOf,
 } from "./typed";
 import {
@@ -29,10 +32,20 @@ import {
   retryOriginFor,
   type ChatRequest,
 } from "./playground-state";
-import { CHAT_POST_TIMEOUT, withPostDeadline } from "./post-deadline";
+import {
+  ACCOUNT_POST_TIMEOUT,
+  CHAT_POST_TIMEOUT,
+  withPostDeadline,
+} from "./post-deadline";
+import { forgetMemoryLines } from "./forget-memory-lines";
 import type { AccountActions } from "./use-account-actions";
 import type { ConversationLifecycle } from "./use-conversation-lifecycle";
 import type { PlaygroundStore } from "./use-playground-store";
+
+type NativeAction =
+  | { action: "local" | "selected" | "draft" }
+  | { action: "context"; tag?: string }
+  | { action: "disclose"; disclosure: string };
 
 export function useChat(
   s: PlaygroundStore,
@@ -51,15 +64,22 @@ export function useChat(
     decisionBlocked,
     reconcileDecision,
   }: AccountActions,
+  localNative?: boolean,
 ) {
   const {
     current,
+    conversation,
     ended,
     missing,
     named,
     modelConfig,
+    nativeCompany,
+    setNativeCompany,
+    nativeDisclosure,
+    setNativeDisclosure,
     companies,
     setCompanies,
+    former,
     setLastTurn,
     setError,
     setBarNote,
@@ -71,6 +91,8 @@ export function useChat(
     takeLanguage,
     addAnswerLines,
     setSending,
+    setAccountBusy,
+    setForgetMemoryStatus,
     startingDirect,
     setStartingDirect,
     busy,
@@ -78,26 +100,216 @@ export function useChat(
 
   /** The Company the User is talking with directly, if any (§8.10). */
   const directWith = companies.find((c) => c.direct.direct);
+  const openLocalConversation =
+    localNative &&
+    conversation &&
+    !ended &&
+    !missing &&
+    !directWith &&
+    !startingDirect;
+  const nativeCompanies =
+    openLocalConversation && modelConfig.provider === "openai-compatible"
+      ? companies.filter((c) => c.signedIn && isLocalCompany(c.origin))
+      : [];
+  const question = openQuestion(messages);
+  const pending =
+    nativeCompanies[0]?.operations.filter((op) => needsYou(op)) ?? [];
+  const card = pending.length === 1 ? pending[0] : undefined;
+  const tag =
+    nativeCompany === undefined &&
+    companies.length === 1 &&
+    card?.tapOnly &&
+    card.requiresHumanApproval &&
+    card.state === "proposed" &&
+    Date.parse(card.expires_at) > Date.now()
+      ? card.reviewTag
+      : undefined;
+  // Hidden transcript buttons alone never prove that a question was settled.
+  const answered =
+    companies.length === 1 &&
+    nativeCompanies[0]?.operations.find(
+      (op) =>
+        op.answeredPrompt &&
+        (op.state === "declined" || op.state === "succeeded"),
+    );
+  const continuing =
+    answered &&
+    question?.every(({ answer }) => {
+      const ref = decisionRef(answer) ?? proposalRef(answer.wait);
+      return (
+        ref?.company === nativeCompanies[0]!.origin &&
+        ref.proposal === answered.operation_id &&
+        ref.revision === answered.revision
+      );
+    });
+  const idle =
+    openLocalConversation &&
+    !former.some((c) => c.operations.some((op) => needsYou(op))) &&
+    companies.every(
+      (c) =>
+        !c.direct.canTalkDirectly &&
+        c.direct.invitation === null &&
+        !c.signingIn &&
+        !c.authPending,
+    );
+  const cardsReady = companies.every((c) =>
+    c.operations.every(
+      (op) =>
+        op.state === "declined" ||
+        op.state === "succeeded" ||
+        (tag && op === card),
+    ),
+  );
+  const nativeIdle =
+    nativeCompanies.length > 0 &&
+    idle &&
+    cardsReady &&
+    (!question || continuing);
+  const canForgetMemory =
+    idle &&
+    !question &&
+    !answered &&
+    !tag &&
+    cardsReady &&
+    companies.length > 0 &&
+    companies.every((c) => isLocalCompany(c.origin));
+  const contextual =
+    nativeCompany === undefined && companies.length === 1 && nativeIdle
+      ? nativeCompanies[0]
+      : undefined;
+  const selected =
+    contextual ?? nativeCompanies.find((c) => c.origin === nativeCompany);
+  const disclosure =
+    nativeDisclosure?.model === modelConfig &&
+    nativeDisclosure.preview.company === selected?.origin
+      ? nativeDisclosure.preview
+      : undefined;
+
+  function selectNativeCompany(origin: string) {
+    if (busy || !canMutate()) return;
+    if (origin && !nativeCompanies.some((c) => c.origin === origin)) return;
+    setNativeCompany(origin || null);
+    setNativeDisclosure(undefined);
+  }
+
+  async function forgetMemory() {
+    const id = conversation;
+    if (!id || !canForgetMemory || busy || current.current !== id) return;
+    const work = conversationChange({ preservePreview: true });
+    if (!work) return;
+    const currentConversation = () =>
+      work.isCurrent() && current.current === id;
+    const words = forgetMemoryLines[language];
+    setAccountBusy(true);
+    setForgetMemoryStatus(words.preparing);
+    const request = (body: { prepare: true } | { confirm: string }) =>
+      withPostDeadline(work.signal, ACCOUNT_POST_TIMEOUT, async (signal) => {
+        const response = await fetch("/api/chat?action=forget", {
+          method: "POST",
+          redirect: "error",
+          signal,
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            [CONVERSATION]: id,
+          },
+          body: JSON.stringify(body),
+        });
+        const returned = response.headers.get(CONVERSATION);
+        if (response.status !== 200 || (returned !== null && returned !== id))
+          throw new Error("Unexpected memory reset response");
+        return response.json();
+      });
+    let outcome = words.notPrepared;
+    try {
+      const prepared = await request({ prepare: true });
+      if (!currentConversation() || !canMutate()) return;
+      if (
+        typeof prepared?.challenge !== "string" ||
+        !prepared.challenge ||
+        !Number.isSafeInteger(prepared.turns) ||
+        prepared.turns < 0
+      )
+        return;
+      if (!window.confirm(words.confirm(prepared.turns))) {
+        outcome = words.cancelled;
+        return;
+      }
+      if (!currentConversation() || !canMutate()) return;
+      outcome = words.unconfirmed;
+      try {
+        const result = await request({ confirm: prepared.challenge });
+        if (result?.forgotten === true) outcome = words.forgotten;
+      } finally {
+        // A lost or invalid reply may hide a saved reset. Don't reuse the
+        // old preview or manual selection, and read back without resuming.
+        if (currentConversation()) {
+          setNativeDisclosure(undefined);
+          setNativeCompany(undefined);
+          await restore(id, true, { resumeConsent: false });
+        }
+      }
+    } catch {
+      // Never replay either POST. The phase-specific outcome is enough.
+    } finally {
+      if (currentConversation()) {
+        setForgetMemoryStatus(outcome);
+        setAccountBusy(false);
+      }
+    }
+  }
+
+  async function draft() {
+    const message = task.trim();
+    if (tag || !selected || !message || busy || !canMutate()) return;
+    await post(
+      { message, company: selected.origin },
+      [{ role: "You", text: message }],
+      true,
+      true,
+      { action: "draft" },
+    );
+  }
+
+  async function disclose() {
+    if (!disclosure || busy || !canMutate()) return;
+    const message = "Share these details.";
+    await post(
+      { message, company: disclosure.company },
+      [{ role: "You", text: message }],
+      false,
+      false,
+      { action: "disclose", disclosure: disclosure.id },
+    );
+  }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!task.trim() || busy || ended || missing || !canMutate()) return;
     const message = task.trim();
     // §8.10: in a Direct Conversation, the User's words go to the Company.
-    const action = directWith ? "say" : startingDirect ? "start" : undefined;
-    // Iris works out which Company the words are for, and asks when it
-    // can't; only a Direct Conversation names its Company. Typed words are
-    // always the model's to read, an answer to Iris's question too: a yes
-    // to a sign-in comes back with the Company's page to open (`signIn`).
-    const company = directWith?.origin ?? startingDirect;
-    const said: Message[] = [
-      { role: "You", text: message, ...(action ? { direct: true } : {}) },
-    ];
+    const direct = directWith ? "say" : startingDirect ? "start" : undefined;
+    // Outside Direct, only the visible Native selection names a Company.
+    const company = directWith?.origin ?? startingDirect ?? selected?.origin;
+    let native: NativeAction | undefined;
+    if (!direct) {
+      if (selected)
+        native = contextual
+          ? { action: "context", ...(tag ? { tag } : {}) }
+          : { action: "selected" };
+      else if (
+        nativeIdle &&
+        !answered &&
+        companies.every((c) => isLocalCompany(c.origin))
+      )
+        native = { action: "local" };
+    }
     await post(
-      { message, ...(action ? { direct: action } : {}), company },
-      said,
-      !action,
+      { message, ...(direct ? { direct } : {}), company },
+      [{ role: "You", text: message, ...(direct ? { direct: true } : {}) }],
+      !direct,
       true,
+      native,
     );
   }
 
@@ -168,14 +380,15 @@ export function useChat(
     /** The turn may be asked of a model, not only of Iris's own rules. */
     model = true,
     fromComposer = false,
+    native?: NativeAction,
   ) {
-    const explicit = decisionRef(request.answer);
+    const ordinaryText =
+      !native && request.message !== undefined && !request.direct;
+    const explicit = native ? undefined : decisionRef(request.answer);
     const candidates = explicit
       ? [explicit]
-      : request.message !== undefined && !request.direct
-        ? (openQuestion(messages) ?? []).flatMap(
-            ({ answer }) => decisionRef(answer) ?? [],
-          )
+      : ordinaryText
+        ? (question ?? []).flatMap(({ answer }) => decisionRef(answer) ?? [])
         : [];
     const potential = [
       ...new Map(
@@ -195,9 +408,11 @@ export function useChat(
     // Only the server interprets free text. During reconciliation let it
     // answer unrelated questions, but prohibit decisions on this turn.
     const noDecisions =
+      native?.action === "local" ||
+      native?.action === "context" ||
+      native?.action === "selected" ||
       !!blocked ||
-      (request.message !== undefined &&
-        !request.direct &&
+      (ordinaryText &&
         companies.some((company) =>
           company.operations.some(
             (op) =>
@@ -222,7 +437,10 @@ export function useChat(
     setError("");
     setBarNote("");
     const retry =
-      refs.length || noDecisions ? undefined : retryOriginFor(request, said);
+      native || refs.length || noDecisions
+        ? undefined
+        : retryOriginFor(request, said);
+    const endpoint = native ? `/api/chat?action=${native.action}` : "/api/chat";
     let dispatched = false;
     let retryAt: number | undefined;
     try {
@@ -237,14 +455,21 @@ export function useChat(
               : undefined;
           signal.throwIfAborted();
           dispatched = true;
-          const sent = await fetch("/api/chat", {
+          const sent = await fetch(endpoint, {
             method: "POST",
             signal,
             headers: {
               "Content-Type": "application/json",
-              // The model's answer as it is written, sentence by sentence.
-              Accept: "text/event-stream, application/json",
+              Accept: native
+                ? "application/json"
+                : "text/event-stream, application/json",
               ...named(),
+              ...(native?.action === "context" && native.tag
+                ? { "X-Poppy-Review": native.tag }
+                : {}),
+              ...(native?.action === "disclose"
+                ? { "X-Poppy-Disclosure": native.disclosure }
+                : {}),
             },
             body: JSON.stringify({
               ...(request.message !== undefined
@@ -265,16 +490,18 @@ export function useChat(
             }),
           });
           signal.throwIfAborted();
-          const response = await readAnswer(
-            sent,
-            (delta) => {
-              if (!signal.aborted && isCurrent())
-                setMessages((old) => withDelta(old, delta));
-            },
-            signal,
-          );
+          const response = native
+            ? sent
+            : await readAnswer(
+                sent,
+                (delta) => {
+                  if (!signal.aborted && isCurrent())
+                    setMessages((old) => withDelta(old, delta));
+                },
+                signal,
+              );
           if (!response) throw new Error(pageSay(language, "chatFailedRetry"));
-          retryAt = decisionRetryAt(response);
+          if (!native) retryAt = decisionRetryAt(response);
           const data: unknown = await response.json();
           if (!isChatReply(data))
             throw new Error(pageSay(language, "chatFailedRetry"));
@@ -290,12 +517,17 @@ export function useChat(
             withoutStreamed(old).filter((m) => !said.includes(m)),
           );
           // Only what the User typed: never a button's label.
-          if (request.message !== undefined) setTask(request.message);
+          if (request.message !== undefined && native?.action !== "disclose")
+            setTask(request.message);
         }
         adopt(response);
         return;
       }
-      if (!response.ok && (refs.length || data.operationState !== undefined)) {
+      if (
+        !native &&
+        !response.ok &&
+        (refs.length || data.operationState !== undefined)
+      ) {
         setMessages((old) =>
           withoutStreamed(old).filter((message) => !said.includes(message)),
         );
@@ -386,6 +618,11 @@ export function useChat(
           setStartingDirect(undefined);
       }
       if (request.direct === "start") setStartingDirect(undefined);
+      if (
+        native?.action === "draft" &&
+        isNativeDisclosure(data.disclosure, request.company)
+      )
+        setNativeDisclosure({ preview: data.disclosure, model: modelConfig });
     } catch (caught) {
       if (!isCurrent()) return;
       setMessages(withoutStreamed);
@@ -402,16 +639,25 @@ export function useChat(
           setError(text ?? pageSay(language, "decisionUnconfirmed"));
         return;
       }
-      if (dispatched && current.current) await restore(current.current);
+      // A lost disclosure reply can hide a saved proposal. Read back the
+      // same conversation once; never repeat the POST or infer a decision.
+      if (
+        dispatched &&
+        current.current &&
+        (!native || native.action === "disclose")
+      )
+        await restore(current.current);
       if (!isCurrent()) return;
       setMessages((old) => [
         ...withoutStreamed(old),
         {
           role: "Error",
           text:
-            caught instanceof Error && caught.message
-              ? caught.message
-              : pageSay(language, "chatFailed"),
+            dispatched && native?.action === "disclose"
+              ? pageSay(language, "disclosureUnconfirmed")
+              : caught instanceof Error && caught.message
+                ? caught.message
+                : pageSay(language, "chatFailed"),
           ...(retry ? { retry } : {}),
         },
       ]);
@@ -438,6 +684,19 @@ export function useChat(
     suggest,
     choose,
     directAction,
+    forgetMemory: canForgetMemory ? forgetMemory : undefined,
+    native: nativeCompanies.length
+      ? {
+          companies: nativeCompanies,
+          selected,
+          automatic: !!contextual,
+          reviewing: !!tag,
+          disclosure,
+          selectNativeCompany,
+          draft,
+          disclose,
+        }
+      : undefined,
     post,
     retryMessage,
     removeMessage,

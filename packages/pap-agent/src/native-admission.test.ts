@@ -52,8 +52,16 @@ const input = {
 
 it("allows local navigation and reads but not discovery past completed decisions across all connections", () => {
   const { read } = input;
-  const held = heldRun();
+  const held = heldRun({ visitor: "fixture-visitor" });
   const first = held.run.connections[0]!;
+  Object.assign(first, {
+    incarnation: "fixture-incarnation",
+    company: discovered(company, "Company"),
+    accountToken: "fixture-refresh-token",
+    companyAccount: "fixture-account",
+    consentVersion: 1,
+    scopes: "poppy:read",
+  });
   const second = newConnection({}, "https://other.example");
   held.run.connections.push(second);
   const fields = { revision: "r1", expires_at: "2031-01-01T00:00:00Z" };
@@ -63,8 +71,9 @@ it("allows local navigation and reads but not discovery past completed decisions
   second.operations = {
     two: { ...fields, operation_id: "two", state: "declined" },
   };
+  const selection = new NativeWorkspace().select(held, company);
   const local = captureNative({ read });
-  const targeted = captureNative({ read, nativeRead: true });
+  const targeted = captureNative({ read, nativeRead: selection });
   const asked = { ...request, body: { ...request.body, company } };
   expect(local(request, held)).toStrictEqual({
     kind: "local",
@@ -73,12 +82,9 @@ it("allows local navigation and reads but not discovery past completed decisions
   });
   expect(targeted(asked, held)).toMatchObject({
     kind: "read",
-    target: company,
+    target: selection,
   });
   expect(captureNative(input)(request, held)).toBeNull();
-  expect(
-    captureNative({ read, nativeTaskNavigation: true })(request, held),
-  ).toBeNull();
   const ref = { company, proposal: "one", revision: "r1" };
   held.run.asking = { approve: [ref] };
   expect(local(request, held)).toStrictEqual({
@@ -125,7 +131,7 @@ it("captures discovery as a frozen, untargeted Native plan", () => {
   expect(plan && Object.isFrozen(plan)).toBe(true);
 });
 
-it("offers discovery only alongside eligible ordinary navigation, not restricted controls", () => {
+it("offers discovery alongside eligible ordinary navigation and refuses the retired navigation flag", () => {
   const { read } = input;
   const held = heldRun();
   expect(captureNative({ read })(request, held)).toStrictEqual({
@@ -134,13 +140,13 @@ it("offers discovery only alongside eligible ordinary navigation, not restricted
     discovery: true,
     window: undefined,
   });
-  expect(
-    captureNative({ read, nativeTaskNavigation: true })(request, held),
-  ).toStrictEqual({
-    kind: "local",
-    navigation: "restricted",
-    window: undefined,
-  });
+  for (const retired of [true, undefined])
+    expect(
+      captureNative({
+        read,
+        nativeTaskNavigation: retired,
+      } as NativeInput)(request, held),
+    ).toBeNull();
 });
 
 it.each([false, undefined, "true"])(
@@ -151,8 +157,46 @@ it.each([false, undefined, "true"])(
   },
 );
 
+it.each([true, false, null, undefined, company, 1])(
+  "refuses non-object nativeRead %o",
+  (value) => {
+    const submitted = {
+      read: input.read,
+      nativeRead: value,
+    } as unknown as NativeInput;
+    expect(captureNative(submitted)(request, heldRun())).toBeNull();
+    expect(
+      captureNative(submitted)(
+        { ...request, body: { ...request.body, company } },
+        heldRun(),
+      ),
+    ).toBeNull();
+  },
+);
+
+it("allows an extended window on an untargeted local turn only", () => {
+  const admit = captureNative({
+    read: input.read,
+    nativeWindow: "extended",
+  });
+  expect(admit(request, heldRun())).toStrictEqual({
+    kind: "local",
+    window: "extended",
+  });
+  expect(
+    admit({ ...request, body: { ...request.body, company } }, heldRun()),
+  ).toBeNull();
+});
+
+it.each([false, null, "other"])("refuses an invalid window %s", (value) => {
+  const submitted = {
+    read: input.read,
+    nativeWindow: value,
+  } as unknown as NativeInput;
+  expect(captureNative(submitted)(request, heldRun())).toBeNull();
+});
+
 it.each([
-  "nativeTaskNavigation",
   "nativeRead",
   "nativeReview",
   "nativeWindow",
@@ -177,8 +221,29 @@ it("requires a matching, active held lease", () => {
     heldRun({ busyUntil: Infinity }),
     heldRun({ lockId: "other-holder" }),
     { ...heldRun({ lockId: "" }), lockId: "" },
-  ])
+  ]) {
     expect(admit(request, held)).toBeNull();
+    expect(captureNative({ read: input.read })(request, held)).toStrictEqual({
+      kind: "local",
+      navigation: "optional",
+      window: undefined,
+    });
+  }
+});
+
+it("does not extend server-key fallback to explicit discovery", () => {
+  const { read } = input;
+  const keyless = {
+    ...request,
+    modelConfig: { ...request.modelConfig, apiKey: undefined },
+  };
+  const held = heldRun();
+  expect(captureNative({ read }, true)(keyless, held)).toMatchObject({
+    kind: "local",
+    navigation: "optional",
+    discovery: true,
+  });
+  expect(captureNative(input, true)(keyless, held)).toBeNull();
 });
 
 it.each<Partial<ChatRequest>>([
@@ -247,6 +312,25 @@ function serviceReadFixture(count = 2) {
   return { origins, held, ticket, admit };
 }
 
+it("requires exactly two distinct tickets and preserves only the host pair order", () => {
+  const { ticket, held, admit, origins } = serviceReadFixture(3);
+  for (const indices of [[0], [0, 0], [0, 1, 2]])
+    expect(
+      admit({ mode: "pair", tickets: indices.map((i) => ticket(i)) })(
+        request,
+        held,
+      ),
+    ).toBeNull();
+  const tickets = [ticket(1), ticket(0)];
+  const authorize = admit({ mode: "pair", tickets });
+  tickets.reverse();
+  const plan = authorize(request, held);
+  expect(plan).toMatchObject({ kind: "serviceRead", pair: true });
+  if (plan?.kind === "serviceRead")
+    expect([...plan.choices.keys()]).toEqual([origins[1], origins[0]]);
+  expect(admit(tickets)(request, held)).toBeNull();
+});
+
 it("requires an explicit local read envelope and consumes the batch before the body", () => {
   const { held, ticket, admit } = serviceReadFixture();
   const tickets = [ticket(0), ticket(1)];
@@ -310,7 +394,6 @@ it.each([2, MAX_CONNECTIONS])(
 
 it.each([
   "nativeDiscovery",
-  "nativeTaskNavigation",
   "nativeRead",
   "nativeReview",
   "nativeWindow",
@@ -334,9 +417,10 @@ it("does not take service-read authority from a JSON body", () => {
   const { ticket, held } = serviceReadFixture();
   const nativeServiceRead = JSON.parse(JSON.stringify([ticket(0), ticket(1)]));
   const injected = { ...request, body: { ...request.body, nativeServiceRead } };
-  expect(captureNative({ read: input.read })(injected, held)?.kind).toBe(
-    "local",
-  );
+  expect(captureNative({ read: input.read })(injected, held)).toStrictEqual({
+    kind: "local",
+    window: undefined,
+  });
   expect(
     captureNative({
       read: input.read,
@@ -465,6 +549,16 @@ it("rejects access needs, reduced scopes, and non-idle requests and leases", () 
   expect(authorize(request, held)).toBeNull();
   delete held.run.asking;
   const at = held.run.connections[1]!;
+  at.operations = {
+    one: {
+      operation_id: "one",
+      revision: "r1",
+      expires_at: "2031-01-01T00:00:00Z",
+      state: "succeeded",
+    },
+  };
+  expect(authorize(request, held)).toBeNull();
+  delete at.operations;
   noteNeed(at, { kind: "scopes", scopes: ["missing"] });
   expect(authorize(request, held)).toBeNull();
   const other = serviceReadFixture();

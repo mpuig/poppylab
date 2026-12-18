@@ -199,6 +199,30 @@ it("clears before a same-address account restore and ignores older restores when
   expect(state.messages).toEqual([]);
 });
 
+it("retires a local disclosure on the next mutation and clears the selection on conversation reset", () => {
+  const { state, lifecycle } = page(id);
+  const draft = {
+    model: initialModel,
+    preview: {
+      id: "draft",
+      company: origin,
+      operation: "draft",
+      url: origin,
+      body: "{}",
+    },
+  };
+  state.nativeCompany = origin;
+  state.nativeDisclosure = draft;
+  expect(lifecycle.conversationChange()).toBeDefined();
+  expect(state.nativeDisclosure).toBeUndefined();
+  expect(state.nativeCompany).toBe(origin);
+
+  state.nativeDisclosure = draft;
+  lifecycle.demoReset();
+  expect(state.nativeDisclosure).toBeUndefined();
+  expect(state.nativeCompany).toBeUndefined();
+});
+
 it("ignores late streamed sentences, final answers and sending cleanup after an identity change without an id", async () => {
   const { state, chat, lifecycle, replaceState } = page();
   let stream!: ReadableStreamDefaultController<Uint8Array>;
@@ -696,6 +720,18 @@ const ready = (until: number, auto = true) => ({
       choices: [{ label: "Go on", answer: resumeAnswer }],
     },
   ],
+});
+
+it("refreshes stored conversation state without resuming after forgetting", async () => {
+  const { lifecycle, state, continueConsent } = page(id, true);
+  const fetcher = vi.fn(async () => Response.json(ready(Date.now() + 60_000)));
+  vi.stubGlobal("fetch", fetcher);
+  await lifecycle.restore(id, true, { resumeConsent: false });
+  expect(state.messages?.at(-1)?.text).toBe("Can go on.");
+  expect(state.companies?.[0]?.signingIn).toBeUndefined();
+  continueConsent();
+  await Promise.resolve();
+  expect(fetcher.mock.calls).toHaveLength(1);
 });
 
 it.each(["auto", "manual", "expired", "pending proposal"])(

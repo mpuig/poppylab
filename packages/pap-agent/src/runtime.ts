@@ -26,6 +26,7 @@ import { espiConnect } from "./espi-runtime";
 import { fdxConnect, fdxShaped, under } from "./fdx-runtime";
 import { mcpConnect } from "./mcp-runtime";
 import { ucpConnect } from "./ucp-runtime";
+import { localNativeTransportOrigin } from "./local-native-transport";
 import { openApiConnect, type ProposalGate } from "./openapi-runtime";
 import type { Connection } from "./run-types";
 import {
@@ -128,6 +129,7 @@ export async function connect(
   /** Optional, turn-local identity of OpenAPI reads, not their authority. */
   readContracts?: Map<string, string>,
   gate?: ProposalGate,
+  readSignal?: AbortSignal,
 ): Promise<Record<string, ApiTool>> {
   const company = await outgoingDiscoverCompany(connection.url);
   connection.company = company;
@@ -139,7 +141,8 @@ export async function connect(
     `Poppy ${profile.version} Session ${connection.accountToken ? "signed in" : "signed out"} · delegated ES256 Session header · Poppy-Version ${POPPY_VERSION}${declared ? ` · Poppy-Extensions ${declared}` : ""}`,
     { kind: "session", signedIn: !!connection.accountToken },
   );
-  await readTasks(connection, trace);
+  const localOrigin = localNativeTransportOrigin();
+  if (!localOrigin) await readTasks(connection, trace);
   // The generic adapter gets the Company's own API: the first OpenAPI
   // description, or else MCP. An FDX-shaped description is used only through
   // the native adapter, with Use FDX on, and never generically (§3.3).
@@ -165,9 +168,12 @@ export async function connect(
     }
   }
   api ??= company.document.apis?.find((item) => item.type === "mcp");
-  if (gate) {
+  // The local host permits only the scoped OpenAPI adapter. Never start
+  // MCP, domain adapters or a Company conversation from this context.
+  if (gate || localOrigin) {
     const origin = new URL(connection.url).origin;
     if (
+      (localOrigin && localOrigin !== origin) ||
       !addressed ||
       api?.type !== "openapi" ||
       isSandbox(origin) ||
@@ -181,8 +187,9 @@ export async function connect(
       trace,
       false,
       spec,
-      undefined,
+      gate ? undefined : readContracts,
       gate,
+      readSignal,
     );
     return onlyAsked(connection, tools, addressed, trace);
   }
@@ -256,6 +263,8 @@ export async function connect(
           sandbox,
           spec,
           readContracts,
+          undefined,
+          readSignal,
         );
   const merged = { ...tools, ...domainSet, ...conversation, ...taskTools };
   // An extension that shadows a name is not the same OpenAPI read.

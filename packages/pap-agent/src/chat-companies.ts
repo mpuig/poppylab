@@ -25,7 +25,6 @@ import {
   keepCompanies,
   performCommand,
   swapCompanies,
-  type Answer,
   type Performed,
 } from "./company-commands";
 import { namePool, typedAddress, type ConnectCommand } from "./connect-command";
@@ -67,6 +66,10 @@ export async function chooseCompany(
   const { body, direct, pressed } = request;
   const own = (text: string, choices?: Parameters<typeof ownAnswer>[2]) =>
     ownAnswer(turn, text, choices);
+  const notice = (words: string) => {
+    recordOwn(run, undefined, message, words, false);
+    return own(words);
+  };
   const hint = turn.resumeCompanies?.at(-1) ?? body.company ?? body.url;
   const hinted = hint === undefined ? undefined : connectionAt(run, hint);
   // What Iris was asked before it asked which Company: this message may
@@ -95,11 +98,7 @@ export async function chooseCompany(
   const picked =
     pressed && "company" in pressed ? pressed.company : turn.picked;
   if (picked !== undefined && (!pressed || "company" in pressed)) {
-    if (!waiting) {
-      const words = say(languageOf(run), "noRequestWaiting");
-      recordOwn(run, undefined, message, words, false);
-      return own(words);
-    }
+    if (!waiting) return notice(say(languageOf(run), "noRequestWaiting"));
     scope.connection = connectionAt(run, picked);
     replaceRequest(turn, waiting, { show: message });
     return undefined;
@@ -117,11 +116,8 @@ export async function chooseCompany(
       return undefined;
     }
   }
-  if (pressed && "together" in pressed) {
-    const words = say(languageOf(run), "noRequestWaiting");
-    recordOwn(run, undefined, message, words, false);
-    return own(words);
-  }
+  if (pressed && "together" in pressed)
+    return notice(say(languageOf(run), "noRequestWaiting"));
   // What the User answers about a removal: a button, by origin, or their
   // words while Iris's question is open, as the reading found them
   // (`chat-answers.ts`, which answered the agent's other questions too).
@@ -129,15 +125,7 @@ export async function chooseCompany(
   // The question Iris asked was whether to make room for another Company:
   // a yes is that swap, a no keeps the Companies and connects nothing.
   const swapping = removing?.connect;
-  const decided:
-    | Extract<
-        Answer,
-        | { connect: string }
-        | { remove: string[] }
-        | { keep: string[] }
-        | { swap: { connect: string; remove?: string | undefined } }
-      >
-    | undefined =
+  const decided =
     pressed &&
     ("connect" in pressed ||
       "remove" in pressed ||
@@ -163,77 +151,40 @@ export async function chooseCompany(
     boundHistory(run);
     return own(done.say);
   }
-  // Confirmed only when it is the removal Iris asked about. A button
-  // of a question that is no longer open asks again when it has to.
-  const confirmed =
-    !!decided &&
-    "remove" in decided &&
-    !!removing &&
-    !swapping &&
-    answers(removing, decided.remove);
-  // A button's answer, or the User's answer to Iris's question about a
-  // removal, is carried out with the Companies it names.
-  const command: ConnectCommand | undefined =
-    decided && "swap" in decided
-      ? undefined
-      : decided
-        ? "connect" in decided
-          ? {
-              verb: "connect",
-              sure: true,
-              companies: [
-                catalog.find(
-                  (c) => originOf(c) === originOf({ url: decided.connect }),
-                ) ?? { url: decided.connect, name: decided.connect },
-              ],
-              rest: "",
-            }
-          : {
-              verb: "remove",
-              sure: true,
-              companies: companiesAt(run, decided.remove),
-              rest: (confirmed && removing?.rest) || "",
-            }
-        : undefined;
-  // What Iris did about the Companies, said as its own line. When the
-  // message asks for something else as well, the turn carries on with
-  // that, and the line is shown first.
-  const performed = (done: Performed) => performedFor(turn, done);
-  if (turn.offer) {
-    // Yes to Iris's question whether a Company is the one meant: one that
-    // is connected already is asked the request, or its name.
-    const already = connectionAt(run, turn.offer.company);
-    if (already) {
+  const offer = turn.offer;
+  if (offer) {
+    // A separate discovery may have connected it since the offer. Only
+    // forward a retained request. Connect-only gets the ordinary receipt.
+    const already = connectionAt(run, offer.company);
+    if (already && offer.asked) {
       scope.connection = already;
-      replaceRequest(turn, turn.offer.asked || nameOf(already), {
+      replaceRequest(turn, offer.asked, {
         show: message,
       });
       return undefined;
     }
     // Any other is connected as "connect with" it is, and the request that
     // waited goes on there.
-    const at = originOf({ url: turn.offer.company });
+    const at = originOf({ url: offer.company });
     const company: Nameable = catalog.find((c) => originOf(c) === at) ?? {
-      url: turn.offer.company,
+      url: offer.company,
       name: nameOf({ url: at }),
     };
-    scope.stage = "connect";
     // The page shows the User's yes once, with Iris's line; the request
     // that waited is then asked as the rest of that message is.
-    const answered = performed(
-      await performCommand(
+    return performConnect(turn, (allowed) =>
+      performCommand(
         run,
         {
           verb: "connect",
           sure: true,
           companies: [company],
-          rest: turn.offer.asked,
+          rest: offer.asked,
         },
         catalog,
-        [...allowedLocalOrigins()],
+        allowed,
       ),
     );
-    return answered;
   }
   if (decided && "swap" in decided) {
     // The Company to connect: one of the catalog's, or the address the User
@@ -256,43 +207,58 @@ export async function chooseCompany(
       decided.swap.remove !== undefined &&
       answers(removing!, [decided.swap.remove]);
     const rest = (askedAbout && removing?.rest) || "";
-    scope.stage = "connect";
     // With room, it is connected at once; without, and no Company named
     // to remove, Iris asks which.
-    const answered = performed(
-      await swapCompanies(
+    const answered = await performConnect(turn, (allowed) =>
+      swapCompanies(
         run,
         decided.swap.remove,
         company,
         rest,
         asked,
         catalog,
-        [...allowedLocalOrigins()],
+        allowed,
       ),
     );
     if (answered) return answered;
-  }
-  if (command) {
-    scope.stage = "connect";
-    const answered = performed(
-      await performCommand(
-        run,
-        command,
-        catalog,
-        [...allowedLocalOrigins()],
-        confirmed,
-      ),
+  } else if (decided) {
+    // Confirmed only when it is the removal Iris asked about. A button
+    // of a question that is no longer open asks again when it has to.
+    const confirmed =
+      "remove" in decided &&
+      !!removing &&
+      !swapping &&
+      answers(removing, decided.remove);
+    // A button's answer, or the User's answer to Iris's question about a
+    // removal, is carried out with the Companies it names.
+    const command: ConnectCommand =
+      "connect" in decided
+        ? {
+            verb: "connect",
+            sure: true,
+            companies: [
+              catalog.find(
+                (c) => originOf(c) === originOf({ url: decided.connect }),
+              ) ?? { url: decided.connect, name: decided.connect },
+            ],
+            rest: "",
+          }
+        : {
+            verb: "remove",
+            sure: true,
+            companies: companiesAt(run, decided.remove),
+            rest: (confirmed && removing?.rest) || "",
+          };
+    const answered = await performConnect(turn, (allowed) =>
+      performCommand(run, command, catalog, allowed, confirmed),
     );
     if (answered) return answered;
   }
   if (scope.connection) return undefined;
   const resumeCompanies = turn.resumeCompanies;
   const resumed = resumeCompanies?.flatMap((at) => connectionAt(run, at) ?? []);
-  if (resumed && resumed.length !== resumeCompanies?.length) {
-    const words = say(languageOf(run), "nothingToResume", {});
-    recordOwn(run, undefined, message, words, false);
-    return own(words);
-  }
+  if (resumed && resumed.length !== resumeCompanies?.length)
+    return notice(say(languageOf(run), "nothingToResume", {}));
   if (resumed?.length && provider !== "demo") {
     scope.connection = resumed.at(-1)!;
     turn.also = resumed.slice(0, -1);
@@ -300,6 +266,24 @@ export async function chooseCompany(
   }
   const asked = turn.asked;
   const typed = turn.typed;
+  const replyAsked = (
+    words: string,
+    choices?: Parameters<typeof ownAnswer>[2],
+    told: string | false = words,
+  ) => {
+    recordOwn(run, undefined, asked, words, told, typed !== null);
+    boundHistory(run);
+    return own(words, choices);
+  };
+  const askWhich = (words: string, origins: string[]) => {
+    holdRequest(run, asked, typedBy(turn, asked));
+    run.asking = { which_company: origins };
+    recordOwn(run, undefined, asked, words, false, typed !== null);
+    return own(
+      words,
+      origins.map((company) => choice(run, { company }, catalog)),
+    );
+  };
   // A removal in this very turn can leave a new request to route.
   const chose = hinted && !run.connections.includes(hinted) ? undefined : hint;
   // Demo mode runs its scripted examples and nothing else: a message is
@@ -339,14 +323,7 @@ export async function chooseCompany(
         names,
         why: names.length > 2 ? "each" : "both",
       });
-      const origins = matches.map(originOf);
-      holdRequest(run, asked, typedBy(turn, asked));
-      run.asking = { which_company: origins };
-      recordOwn(run, undefined, asked, words, false, typed !== null);
-      return own(
-        words,
-        origins.map((company) => choice(run, { company }, catalog)),
-      );
+      return askWhich(words, matches.map(originOf));
     }
     const example = connected[0] ?? examples[0];
     if (!example) return demoGuided(turn);
@@ -377,13 +354,12 @@ export async function chooseCompany(
         have: run.connections.length,
         remove: absent.length > room ? absent.length - room : 0,
       });
-      recordOwn(run, undefined, asked, words, false, typed !== null);
-      boundHistory(run);
-      return own(
+      return replyAsked(
         words,
         absent.length > room
           ? others.map((c) => choice(run, { remove: [originOf(c)] }, catalog))
           : absent.map((c) => choice(run, { connect: originOf(c) }, catalog)),
+        false,
       );
     }
     // The example's own Company: connected, or connected for it as
@@ -396,15 +372,8 @@ export async function chooseCompany(
       return undefined;
     }
     if (body.companies !== true) return demoGuided(turn);
-    scope.stage = "connect";
-    return performed(
-      await connectFor(
-        run,
-        company,
-        asked,
-        [...allowedLocalOrigins()],
-        catalog,
-      ),
+    return performConnect(turn, (allowed) =>
+      connectFor(run, company, asked, allowed, catalog),
     );
   }
   // Only an unscoped typed turn can become a purely local status answer.
@@ -418,6 +387,13 @@ export async function chooseCompany(
     !turn.correctedLogin &&
     asked === turn.written &&
     turn.read !== undefined;
+  // A signed-out local demo still supports public requests and commands.
+  // Only a complete local reading can rule out the need for a router here.
+  if (canReadStatus && turn.localReading === "signed-out") {
+    const read = await readingOf(turn);
+    if (read?.localOnly || read?.kind === "connection_status")
+      return ownTurn(turn);
+  }
   // Routing and reading can overlap; neither starts Company discovery.
   const routed = routeCompany(run, asked, chose, {
     ...(body.companies === true ? { catalog } : {}),
@@ -429,6 +405,9 @@ export async function chooseCompany(
         ROUTING_ASK,
       ),
     reading: () => readingOf(turn),
+    ...(canReadStatus && turn.localReading === "addressed"
+      ? { addressedStartup: true }
+      : {}),
     localStatusReady: () =>
       canReadStatus && turn.reading?.kind === "connection_status",
   });
@@ -463,18 +442,10 @@ export async function chooseCompany(
     await readingOf(turn);
     const company = route.offer;
     const rest = route.alone ? "" : asked;
-    if (userAskedFor(turn, company)) {
-      scope.stage = "connect";
-      return performed(
-        await connectFor(
-          run,
-          company,
-          rest,
-          [...allowedLocalOrigins()],
-          catalog,
-        ),
+    if (userAskedFor(turn, company))
+      return performConnect(turn, (allowed) =>
+        connectFor(run, company, rest, allowed, catalog),
       );
-    }
     const words = say(languageOf(run), "offerConnect", {
       name: company.name,
       goOn: !!rest,
@@ -482,17 +453,13 @@ export async function chooseCompany(
     run.asking = {
       connect: { company: company.url, name: company.name, asked: rest },
     };
-    recordOwn(run, undefined, asked, words, words, typed !== null);
-    boundHistory(run);
-    return own(words, [connectOfferChoice(run, company, catalog)]);
+    return replyAsked(words, [connectOfferChoice(run, company, catalog)]);
   }
   if (!run.connections.length) {
     const words = say(languageOf(run), "noCompanyToAsk", {
       names: catalog.map((c) => c.name),
     });
-    recordOwn(run, undefined, asked, words, words, typed !== null);
-    boundHistory(run);
-    return own(
+    return replyAsked(
       words,
       catalog.map((c) => choice(run, { connect: originOf(c) }, catalog)),
     );
@@ -518,13 +485,7 @@ export async function chooseCompany(
           why:
             route.why === "none" ? "none" : names.length > 2 ? "each" : "both",
         });
-    holdRequest(run, asked, typedBy(turn, asked));
-    run.asking = { which_company: route.ask.map(originOf) };
-    recordOwn(run, undefined, asked, words, false, typed !== null);
-    return own(
-      words,
-      route.ask.map((c) => choice(run, { company: originOf(c) }, catalog)),
-    );
+    return askWhich(words, route.ask.map(originOf));
   }
   if ("tooMany" in route) {
     // More Companies than one turn works with: Iris says so, and nothing
@@ -533,9 +494,7 @@ export async function chooseCompany(
       names: route.tooMany.map(nameOf),
       most: MAX_TURN_COMPANIES,
     });
-    recordOwn(run, undefined, asked, words, words, typed !== null);
-    boundHistory(run);
-    return own(words);
+    return replyAsked(words);
   }
   scope.connection = route.connection;
   if (route.fallback) scope.fallback = true;
@@ -544,13 +503,18 @@ export async function chooseCompany(
 }
 
 /**
- * What Iris did about the conversation's Companies, said as its own line.
- * When the message asks for something else as well, the turn carries on
- * with that, at the Company it settled (`scope.connection`), and the line
- * is shown first: no reply then.
+ * Runs a Company connection command for the turn and records what Iris did
+ * as its own line. When the message asks for something else as well, the
+ * turn carries on with that, at the Company it settled (`scope.connection`),
+ * and the line is shown first: no reply then.
  */
-function performedFor(turn: HeldTurn, done: Performed): Reply | undefined {
+async function performConnect(
+  turn: HeldTurn,
+  runCommand: (allowed: string[]) => Promise<Performed>,
+): Promise<Reply | undefined> {
   const { conversation: run, scope, message } = turn;
+  scope.stage = "connect";
+  const done = await runCommand([...allowedLocalOrigins()]);
   const { trace, did } = scope;
   if (done.ask) run.removing = done.ask;
   if (done.offer) run.asking = { connect: done.offer };
@@ -588,12 +552,8 @@ export async function typedCommands(
     return accountWords(turn, account.verb, account.named, turn.message).reply;
   const command = companyCommand(turn);
   if (!command) return undefined;
-  turn.scope.stage = "connect";
-  return performedFor(
-    turn,
-    await performCommand(turn.conversation, command, turn.catalog, [
-      ...allowedLocalOrigins(),
-    ]),
+  return performConnect(turn, (allowed) =>
+    performCommand(turn.conversation, command, turn.catalog, allowed),
   );
 }
 
@@ -619,21 +579,29 @@ function companyCommand(turn: HeldTurn): ConnectCommand | undefined {
     (command.verb !== "connect" && command.verb !== "remove")
   )
     return undefined;
-  const rest = reading.besides ?? "";
-  const named = command.companies.flatMap((origin): Nameable[] => {
-    const at = connectionAt(run, origin);
-    if (at) return [nameable(at, catalog)];
-    const listed = catalog.find((c) => originOf(c) === origin);
-    return listed ? [listed] : [];
-  });
-  if (command.verb === "remove")
-    return named.length
-      ? { verb: "remove", sure: false, companies: named, rest }
-      : { verb: "remove", sure: false, unknown: "" };
   // A note, or a question about the conversation, never connects a
   // Company, whatever command the reading found in it: the turn goes on
   // as the message it is.
-  if (asksNothing(reading)) return undefined;
+  const removing = command.verb === "remove";
+  if (!removing && asksNothing(reading)) return undefined;
+  const rest = reading.besides ?? "";
+  const companies: Nameable[] = [];
+  let offer: Nameable | undefined;
+  for (const origin of command.companies) {
+    const connected = connectionAt(run, origin);
+    if (connected) {
+      companies.push(nameable(connected, catalog));
+      continue;
+    }
+    const listed = catalog.find((c) => originOf(c) === origin);
+    if (!listed) continue;
+    if (removing || userAskedFor(turn, listed)) companies.push(listed);
+    else offer ??= listed;
+  }
+  if (removing)
+    return companies.length
+      ? { verb: "remove", sure: false, companies, rest }
+      : { verb: "remove", sure: false, unknown: "" };
   // An address the User typed: connected as the page's field for an
   // address connects it, by discovery. One of the Companies known goes
   // by its own name.
@@ -645,23 +613,15 @@ function companyCommand(turn: HeldTurn): ConnectCommand | undefined {
       catalog,
     }).find((c) => originOf(c) === originOf(typed)) ??
       typed);
-  // Connected one by one only on the User's consent (`userAskedFor`):
-  // its full name in their words.
-  const exact = named.filter(
-    (c) => !!connectionAt(run, c.url) || userAskedFor(turn, c),
-  );
-  const unsure = named.filter((c) => !exact.includes(c));
-  const companies = [
-    ...exact,
-    ...(at && !exact.some((c) => originOf(c) === originOf(at)) ? [at] : []),
-  ];
-  if (!companies.length && !unsure.length)
+  if (at && !companies.some((c) => originOf(c) === originOf(at)))
+    companies.push(at);
+  if (!companies.length && !offer)
     return { verb: "connect", sure: true, unknown: "" };
   return {
     verb: "connect",
     sure: true,
     companies,
     rest,
-    ...(unsure[0] ? { offer: unsure[0] } : {}),
+    ...(offer ? { offer } : {}),
   };
 }

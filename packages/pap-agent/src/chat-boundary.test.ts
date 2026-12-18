@@ -7,6 +7,8 @@ it.each([
   { nativeDiscovery: true },
   { nativeDiscovery: false },
   { nativeDiscovery: undefined },
+  { nativeTaskNavigation: true },
+  { nativeTaskNavigation: undefined },
   { nativeServiceRead: [{ selection: { company: "https://one.example" } }] },
   { nativeServiceRead: undefined },
 ])(

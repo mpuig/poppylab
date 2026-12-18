@@ -1,4 +1,10 @@
-import { createIdentity, ProtocolError } from "@poppy-lab/pap-client";
+import { nativeChatTurn } from "./native-entry";
+import { NativeWorkspace } from "./native-workspace";
+import {
+  createIdentity,
+  ProtocolError,
+  type ApiTool,
+} from "@poppy-lab/pap-client";
 import { signedOutLocally } from "./account-sign-in";
 import { defaultGrantStamp, matchesDefaultGrant } from "./default-grant";
 import { currentSummary, modelTurns } from "./session-memory";
@@ -19,7 +25,13 @@ const state = vi.hoisted(() => ({
       ? JSON.stringify({ language: "fr", kind: "request", follows_on: true })
       : "unsure",
   ),
-  runModel: vi.fn(async () => "Noted."),
+  runModel: vi.fn(
+    async (
+      _provider: unknown,
+      _messages: unknown,
+      _tools: Record<string, ApiTool>,
+    ) => "Noted.",
+  ),
 }));
 
 vi.mock("@poppy-lab/pap-client", async (original) => ({
@@ -154,6 +166,107 @@ describe("signInCallback", () => {
     vi.unstubAllEnvs();
     configureBackend(memoryBackend());
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Native suggestion separate from explicit browser sign-in and a fresh selection", async () => {
+    configureBackend(copyingBackend());
+    vi.stubEnv("POPPY_PUBLIC", "false");
+    const visitor = visitorOf(makeCookies(""))!;
+    const caller: Caller = {
+      authentic: true,
+      localDev: true,
+      origin: "http://localhost:3000",
+      ip: "127.0.0.1",
+      user: () => visitor,
+      signIns: { holds: () => false, bind: () => {}, release: () => {} },
+    };
+    const held = await createRun(visitor, COMPANY);
+    const at = held.run.connections[0]!;
+    at.company = discovered(COMPANY, "Market");
+    at.user = "bound-user";
+    expect(await releaseRun(visitor, held)).toBe(true);
+    const workspace = new NativeWorkspace();
+    const input = {
+      conversation: held.id,
+      requireConversation: true,
+      read: async () => ({
+        provider: "openai-compatible",
+        model: "gpt-6-luna",
+        apiKey: "fixture",
+        message: "Where can I check my basket?",
+      }),
+    };
+    state.runModel.mockImplementationOnce(async (_p, _m, tools) => {
+      const { services } = (await tools.list_services!.execute({})) as {
+        services: { ref: string }[];
+      };
+      await tools.suggest_company!.execute({ ref: services[0]!.ref });
+      return "Signed in already.";
+    });
+    const suggestion = await nativeChatTurn(
+      { ...input, nativeDiscovery: true },
+      caller,
+    );
+    expect(suggestion.body).toMatchObject({
+      suggestedCompany: { origin: COMPANY },
+    });
+    const snapshot = async () => (await loadRun(visitor, held.id))!;
+    const before = await snapshot();
+    expect(() => workspace.select(before, COMPANY)).toThrow();
+    expect(before.run.connections[0]!.auth).toBeUndefined();
+    expect(state.connect).not.toHaveBeenCalled();
+    expect(state.protocolRequest).not.toHaveBeenCalled();
+    const started = await startSignIn(caller, held.id, {
+      company: COMPANY,
+      access: "read",
+    });
+    if (!started.ok) throw Error(started.error);
+    const params = new URL(started.value.url).searchParams;
+    expect(params.get("scope")).toBe("poppy:read");
+    const key = params.get("state")!;
+    // Explicit browser sign-in refreshes Company metadata, but never replays the lookup.
+    expect(state.connect).toHaveBeenCalledOnce();
+    state.connect.mockClear();
+    const during = await snapshot();
+    expect(() => workspace.select(during, COMPANY)).toThrow();
+    expect(
+      (await nativeChatTurn({ ...input, nativeDiscovery: true }, caller))
+        .status,
+    ).toBe(400);
+    state.protocolRequest.mockResolvedValueOnce({
+      access_token: "new_access",
+      refresh_token: "new_refresh",
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: "poppy:read",
+    });
+    const response = await signInCallback(
+      callbackRequest(key),
+      makeCookies(key),
+    );
+    expect(response.headers.get("Location")).toBe("/playground/sign-in/done");
+    const after = await snapshot();
+    expect(after.run.connections[0]!.resume).toBeUndefined();
+    expect(state.runModel).toHaveBeenCalledOnce();
+    expect(state.connect).not.toHaveBeenCalled();
+    const selection = workspace.select(after, COMPANY);
+    const next = await nativeChatTurn(
+      {
+        ...input,
+        nativeRead: selection,
+        read: async () => ({
+          ...(await input.read()),
+          message: "Thanks.",
+          company: COMPANY,
+        }),
+      },
+      caller,
+    );
+    expect(next.status).toBe(200);
+    expect(state.runModel).toHaveBeenCalledTimes(2);
+    expect(state.askModel).not.toHaveBeenCalled();
+    expect(state.connect).not.toHaveBeenCalled();
+    expect(state.protocolRequest).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])(

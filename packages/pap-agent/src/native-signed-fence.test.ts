@@ -16,7 +16,10 @@ import {
   type SyntheticReadIssuance,
 } from "./native-read-grant-fixture";
 import { nativeDefaultResource } from "./native-default-resource";
-import { serviceReadFrame, type SignedRehearsal } from "./native-service-read";
+import {
+  serviceReadFrame,
+  type SignedRehearsal,
+} from "./native-service-read-fixture";
 import { NativeWorkspace, takeAside } from "./native-workspace";
 import { apiContract } from "./openapi-runtime";
 import {
@@ -283,7 +286,9 @@ async function stagedRead({
     { name: "Harbor", operation, ref: expect.any(String) },
   ]);
   expect(
-    await frame.metadata.read_service.execute({ ref: listed.services[0]!.ref }),
+    await frame.metadata.read_service!.execute({
+      ref: listed.services[0]!.ref,
+    }),
   ).toEqual({ staged: true });
   frame.close();
   const history = structuredClone(run.history);

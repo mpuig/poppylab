@@ -18,6 +18,9 @@ const envelope =
 const privateField =
   /^(?:metadata|meta|headers?|links|page|pagination|nextoffset|request|authorization|credentials?|pass(?:word|code)|pin|otp|cvv|cvc|accountnumber|cardnumber|ssn|apikey|privatekey|secret|clientsecret|(?:access|refresh|id|bearer|session|account)?token|cookie|setcookie|status(?:code)?|revision)$/;
 const fieldName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
+const displayField = /^[\p{L}_][\p{L}\p{M}_-]{0,47}$/u;
+const validSourceRef = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
 const safeNumber = (value: unknown): value is number =>
   typeof value === "number" && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
 
@@ -111,7 +114,7 @@ function readEvidence(output: unknown, structured = false) {
         !array &&
         typeof child === "string" &&
         /^\d{4}-\d{2}-\d{2}$/.test(child) &&
-        /^[\p{L}_][\p{L}\p{M}_-]{0,47}$/u.test(key) &&
+        displayField.test(key) &&
         Number.isFinite(Date.parse(child)) &&
         new Date(child).toISOString().startsWith(child)
       )
@@ -146,6 +149,10 @@ export function evidenceValues(output: unknown): number[] {
 /** Only a complete, flat, one-dimensional record can be rendered as one
  * quantity. A label is copied verbatim, not used to infer a conversion. */
 type Measure = { field: string; kind: "currency" | "unit"; unit: string };
+const showsMeasure = (
+  text: string,
+  { measure: m, values }: Pick<Observation, "measure" | "values">,
+) => !!m && text.includes(`${m.field}: ${values[0]} ${m.unit}`);
 function measure(
   output: unknown,
   values: readonly number[],
@@ -162,7 +169,7 @@ function measure(
   if (keys.length !== 2) return;
   const kind = keys.find((key) => key === "currency" || key === "unit");
   const field = keys.find((key) => key !== kind);
-  if (!kind || !field || !/^[\p{L}_][\p{L}\p{M}_-]{0,47}$/u.test(field)) return;
+  if (!kind || !field || !displayField.test(field)) return;
   const data = output as Record<string, unknown>;
   const unit = data[kind];
   if (data[field] !== values[0] || typeof unit !== "string") return;
@@ -231,10 +238,17 @@ function binding(run: Run, turn: Turn, reads?: readonly Observation[]) {
     turn.direct ||
     turn.outcome ||
     turn.summary ||
-    !origin ||
     !turn.content ||
     turn.content.length > MAX_ANSWER ||
-    !turn.accounts?.includes(origin) ||
+    !turn.accounts ||
+    (origin
+      ? !turn.accounts.includes(origin)
+      : turn.accounts.length !== 2 ||
+        new Set(turn.accounts).size !== 2 ||
+        reads?.length !== 2 ||
+        !reads.every(
+          (r, i) => r.sourceRef && r.origin === turn.accounts![i],
+        )) ||
     turn.accounts.length > MAX_ACCOUNTS
   )
     return;
@@ -314,20 +328,14 @@ export function rememberEvidence(
   const reads: Observation[] = [];
   if (
     sourceRef !== undefined &&
-    (results.length !== 1 || !/^[a-zA-Z0-9_-]{43}$/.test(sourceRef))
+    (results.length !== 1 || !validSourceRef(sourceRef))
   )
     return;
   for (const { tool, output } of results.slice(0, MAX_READS)) {
     const fact = observation(tool, output);
     if (!fact || (sourceRef && !fact.measure)) continue;
     const shown = fact.values.filter((value) => displayed.has(String(value)));
-    if (
-      fact.measure &&
-      !turn.content.includes(
-        `${fact.measure.field}: ${fact.values[0]} ${fact.measure.unit}`,
-      )
-    )
-      continue;
+    if (fact.measure && !showsMeasure(turn.content, fact)) continue;
     if (shown.length)
       reads.push({
         ...fact,
@@ -338,6 +346,35 @@ export function rememberEvidence(
       });
   }
   if (!reads.length) return;
+  retain(run, turn, reads);
+}
+
+/** One combined answer depends on both grants; never attribute it to either alone. */
+export function rememberPair(
+  run: Run,
+  completed: readonly {
+    at: Connection;
+    fact: NonNullable<ReturnType<typeof observation>>;
+    sourceRef: string | undefined;
+  }[],
+) {
+  const turn = run.history.at(-1);
+  if (!turn || turn.company || completed.length !== 2) return;
+  const reads: Observation[] = [];
+  for (const { at, fact, sourceRef } of completed) {
+    if (
+      !sourceRef ||
+      !run.connections.includes(at) ||
+      fact.values.length !== 1 ||
+      !showsMeasure(turn.content, fact)
+    )
+      return;
+    reads.push({ ...fact, sourceRef, origin: originOf(at), at: Date.now() });
+  }
+  retain(run, turn, reads);
+}
+
+function retain(run: Run, turn: Turn, reads: Observation[]) {
   const key = binding(run, turn, reads);
   if (!key) return;
   turn.nativeReadEvidence = { binding: key, reads };
@@ -362,6 +399,7 @@ export function retainedEvidence(
     const evidence = turn.nativeReadEvidence;
     if (
       !evidence ||
+      !evidence.binding ||
       !Array.isArray(evidence.reads) ||
       evidence.reads.length > MAX_READS ||
       !evidence.reads.every(
@@ -371,8 +409,7 @@ export function retainedEvidence(
           r.values.length <= MAX_VALUES &&
           r.values.every(safeNumber) &&
           (r.sourceRef === undefined ||
-            (typeof r.sourceRef === "string" &&
-              /^[a-zA-Z0-9_-]{43}$/.test(r.sourceRef) &&
+            (validSourceRef(r.sourceRef) &&
               !!r.measure &&
               !r.scalar &&
               r.values.length === 1)),

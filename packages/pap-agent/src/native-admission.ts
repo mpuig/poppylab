@@ -3,10 +3,7 @@ import { hasNeed } from "./account-needs";
 import type { ProposalRef } from "./approval-question";
 import type { ChatInput } from "./chat-engine";
 import type { ChatRequest } from "./chat-body";
-import {
-  supportsNativeRead,
-  supportsTaskNavigation,
-} from "./chat-model-policy";
+import { nativeLocalCeiling, supportsNativeRead } from "./chat-model-policy";
 import { connectionAt, MAX_CONNECTIONS } from "./connections";
 import {
   currentSelection,
@@ -33,18 +30,19 @@ export type NativePlan = Readonly<
   } & (
     | {
         kind: "local";
-        navigation?: "optional" | "restricted";
+        navigation?: "optional";
         discovery?: true;
       }
     | { kind: "discovery"; window: undefined }
     | {
         kind: "serviceRead";
         local?: true;
+        pair?: true;
         window: undefined;
         choices: ReadonlyMap<string, ServiceReadChoice>;
       }
     | { kind: "aside"; target: NativeSelection; aside: Aside }
-    | { kind: "read"; target: string | NativeSelection }
+    | { kind: "read"; target: NativeSelection }
     | { kind: "review"; target: NativeSelection; review: ProposalRef }
     | { kind: "prepare"; target: NativeSelection; preparation: Preparation }
     | {
@@ -58,19 +56,18 @@ export type NativePlan = Readonly<
 
 export type NativeInput = ChatInput & {
   nativeDiscovery?: true;
-  /** Host authorizes at most one of these per-message lookups, in no order. */
+  /** One alternative by default. Only an explicit pair authorizes both in ticket order. */
   nativeServiceRead?:
-    readonly AsideTicket[] | { mode: "local"; tickets: readonly AsideTicket[] };
-  /** Legacy restricted control: bounded option excerpts, never ordinary dialogue. */
-  nativeTaskNavigation?: true;
-  nativeRead?: true | NativeSelection;
+    | readonly AsideTicket[]
+    | { mode: "local" | "pair"; tickets: readonly AsideTicket[] };
+  nativeRead?: NativeSelection;
   nativeReview?: ProposalRef;
   nativePrepare?: NativePreparation;
   nativeAside?: AsideTicket;
   nativeWindow?: "extended";
 };
 
-function supportsUntargeted(request: ChatRequest, held: Held) {
+function discoveryContext(request: ChatRequest, held: Held) {
   const { run, lockId } = held;
   return (
     !("company" in request.body) &&
@@ -80,8 +77,7 @@ function supportsUntargeted(request: ChatRequest, held: Held) {
     run.lockId === lockId &&
     Number.isFinite(run.busyUntil) &&
     (run.busyUntil ?? 0) > Date.now() &&
-    run.connections.length > 0 &&
-    supportsTaskNavigation(request, run)
+    run.connections.length > 0
   );
 }
 
@@ -118,9 +114,11 @@ export function currentServiceReadChoice(
   );
 }
 
-function takeServiceReadChoices(input: NativeInput) {
+function takeServiceReadPlan(
+  input: NativeInput,
+): Extract<NativePlan, { kind: "serviceRead" }> | undefined {
   let tickets: unknown[];
-  let local: boolean;
+  let mode: unknown;
   try {
     if (types.isProxy(input)) return;
     const value: unknown = Object.getOwnPropertyDescriptor(
@@ -128,22 +126,23 @@ function takeServiceReadChoices(input: NativeInput) {
       "nativeServiceRead",
     )?.value;
     if (!value || typeof value !== "object" || types.isProxy(value)) return;
-    local = !Array.isArray(value);
+    const envelope = !Array.isArray(value);
+    if (envelope) mode = Object.getOwnPropertyDescriptor(value, "mode")?.value;
     if (
-      local &&
+      envelope &&
       (Object.getPrototypeOf(value) !== Object.prototype ||
         Reflect.ownKeys(value).length !== 2 ||
-        Object.getOwnPropertyDescriptor(value, "mode")?.value !== "local")
+        (mode !== "local" && mode !== "pair"))
     )
       return;
-    const submitted: unknown = local
+    const submitted: unknown = envelope
       ? Object.getOwnPropertyDescriptor(value, "tickets")?.value
       : value;
     if (types.isProxy(submitted) || !Array.isArray(submitted)) return;
     const length = Object.getOwnPropertyDescriptor(submitted, "length")?.value;
     if (!Number.isInteger(length) || length < 2 || length > MAX_CONNECTIONS)
       return;
-    if (local && Reflect.ownKeys(submitted).length !== length + 1) return;
+    if (envelope && Reflect.ownKeys(submitted).length !== length + 1) return;
     // Neither invoke accessors nor allow inherited values to fill sparse slots.
     tickets = Array.from(
       { length },
@@ -164,19 +163,26 @@ function takeServiceReadChoices(input: NativeInput) {
       );
   }
   // Consume every supplied ticket before deciding whether the whole set works.
-  // Canonical order discards any ordering supplied by the host.
-  if (choices.size === tickets.length)
-    return {
-      local,
-      choices: new Map(
-        [...choices.keys()].sort().map((key) => [key, choices.get(key)!]),
-      ),
-    };
+  // Alternatives are unordered; pair dispatch order is fixed by the host.
+  const pair = mode === "pair";
+  if (choices.size !== tickets.length || (pair && choices.size !== 2)) return;
+  return Object.freeze({
+    kind: "serviceRead",
+    window: undefined,
+    ...(mode === "local" ? { local: true as const } : {}),
+    ...(pair ? { pair: true as const } : {}),
+    choices: pair
+      ? choices
+      : new Map(
+          [...choices.keys()].sort().map((key) => [key, choices.get(key)!]),
+        ),
+  });
 }
 
 /** Snapshot internal inputs before reading the body. Native never falls through
  * to Current, including when a legacy control is present but invalid. */
-export function captureNative(input: NativeInput) {
+export function captureNative(input: NativeInput, serverKey = false) {
+  if ("nativeTaskNavigation" in input) return () => null;
   const restricted = [
     "nativeRead",
     "nativeReview",
@@ -184,41 +190,36 @@ export function captureNative(input: NativeInput) {
     "nativeAside",
     "nativeWindow",
   ].some((key) => key in input);
-  if ("nativeDiscovery" in input || "nativeServiceRead" in input) {
-    if (restricted || "nativeTaskNavigation" in input) return () => null;
-    if ("nativeDiscovery" in input) {
-      const discovery =
-        !("nativeServiceRead" in input) && input.nativeDiscovery === true;
-      return (
-        request: ChatRequest,
-        held: Held | undefined,
-      ): NativePlan | null =>
-        discovery && held && supportsUntargeted(request, held)
-          ? Object.freeze({ kind: "discovery", window: undefined })
-          : null;
-    }
-    let batch = takeServiceReadChoices(input);
+  const discovery = "nativeDiscovery" in input;
+  const serviceRead = "nativeServiceRead" in input;
+  if (discovery || serviceRead) {
+    if (restricted || (discovery && serviceRead)) return () => null;
+    let plan = discovery
+      ? input.nativeDiscovery === true
+        ? Object.freeze({ kind: "discovery" as const, window: undefined })
+        : undefined
+      : takeServiceReadPlan(input);
     return (
       request: ChatRequest,
       held: Held | undefined,
     ): NativePlan | null => {
       if (
-        !batch ||
+        !plan ||
         !held ||
-        !supportsUntargeted(request, held) ||
-        ![...batch.choices.values()].every((choice) =>
+        !discoveryContext(request, held) ||
+        nativeLocalCeiling(request, held.run) !== "idle"
+      )
+        return null;
+      if (plan.kind === "discovery") return plan;
+      if (
+        ![...plan.choices.values()].every((choice) =>
           currentServiceReadChoice(choice, held, request.written),
         )
       )
         return null;
-      const plan = Object.freeze({
-        kind: "serviceRead",
-        window: undefined,
-        choices: batch.choices,
-        ...(batch.local ? { local: true as const } : {}),
-      });
-      batch = undefined;
-      return plan;
+      const admitted = plan;
+      plan = undefined;
+      return admitted;
     };
   }
   const {
@@ -227,50 +228,34 @@ export function captureNative(input: NativeInput) {
     nativeRead: read,
     nativeWindow: window,
   } = input;
-  if ("nativeTaskNavigation" in input) {
-    const navigation = input.nativeTaskNavigation === true && !restricted;
-    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
-      navigation && held && supportsTaskNavigation(request, held.run)
-        ? Object.freeze({
-            kind: "local",
-            navigation: "restricted",
-            window: undefined,
-          })
-        : null;
-  }
   if (!restricted)
-    return (request: ChatRequest, held: Held | undefined): NativePlan | null =>
-      held &&
-      request.body.company === undefined &&
-      supportsNativeRead(request, held.run, "continue")
-        ? Object.freeze({
-            kind: "local",
-            window: undefined,
-            ...(supportsUntargeted(request, held)
-              ? { discovery: true as const }
-              : {}),
-            ...(supportsTaskNavigation(request, held.run, true)
-              ? { navigation: "optional" as const }
-              : {}),
-          })
-        : null;
+    return (
+      request: ChatRequest,
+      held: Held | undefined,
+    ): NativePlan | null => {
+      if (!held || request.body.company !== undefined) return null;
+      const ceiling = nativeLocalCeiling(request, held.run, serverKey);
+      if (!ceiling) return null;
+      return Object.freeze({
+        kind: "local",
+        window: undefined,
+        ...(ceiling === "idle" && discoveryContext(request, held)
+          ? { discovery: true as const }
+          : {}),
+        ...(ceiling !== "read" ? { navigation: "optional" as const } : {}),
+      });
+    };
+  if ("nativeRead" in input && (typeof read !== "object" || read === null))
+    return () => null;
   const explicit =
     input.nativeReview === undefined
       ? undefined
       : Object.freeze({ ...input.nativeReview });
   const preparation = ticket && takePreparation(ticket);
   const aside = lookup && takeAside(lookup);
-  const selection =
-    lookup?.selection ??
-    ticket?.selection ??
-    (read === true ? undefined : read);
+  if (window !== undefined && window !== "extended") return () => null;
+  const selection = lookup?.selection ?? ticket?.selection ?? read;
   const review = aside?.review ?? preparation?.revision?.ref ?? explicit;
-  // Never extend legacy model-selected preparation to a second operation.
-  const continuation =
-    lookup === undefined &&
-    (ticket === undefined ||
-      preparation?.localDraft ||
-      preparation?.authorizedPayload !== undefined);
   return (request: ChatRequest, held: Held | undefined): NativePlan | null => {
     const { body } = request;
     if (
@@ -278,7 +263,8 @@ export function captureNative(input: NativeInput) {
       !supportsNativeRead(
         request,
         held.run,
-        review ?? (continuation ? "continue" : "idle"),
+        review ?? (lookup === undefined ? "continue" : "idle"),
+        serverKey,
       ) ||
       (selection !== undefined &&
         (!currentSelection(selection, held) ||
@@ -304,12 +290,9 @@ export function captureNative(input: NativeInput) {
     if (ticket !== undefined) {
       if (
         !preparation ||
-        (!continuation &&
-          review &&
-          held.run.connections.reduce(
-            (n, c) => n + Object.keys(c.operations ?? {}).length,
-            0,
-          ) !== 1) ||
+        (!preparation.optionalSchema &&
+          !(preparation.kind === "draft" && preparation.draftOptions?.length) &&
+          !preparation.revision) ||
         !preparation.current() ||
         !currentDraft(preparation, held) ||
         preparation.message !== request.written ||
@@ -319,32 +302,29 @@ export function captureNative(input: NativeInput) {
         body.noDecisions === true
       )
         return null;
-      return review
-        ? Object.freeze({
-            kind: "revise",
-            target: selection,
-            review,
-            preparation,
-            window,
-          })
-        : Object.freeze({
-            kind: "prepare",
-            target: selection,
-            preparation,
-            window,
-          });
+      const target = selection;
+      return Object.freeze(
+        review
+          ? { kind: "revise", target, review, preparation, window }
+          : { kind: "prepare", target, preparation, window },
+      );
     }
-    if (read === undefined) return null;
-    if (review && selection)
+    if (read === undefined) {
+      if (
+        window === "extended" &&
+        explicit === undefined &&
+        body.company === undefined
+      )
+        return Object.freeze({ kind: "local", window });
+      return null;
+    }
+    if (review)
       return Object.freeze({
         kind: "review",
-        target: selection,
+        target: read,
         review,
         window,
       });
-    const target = selection ?? body.company;
-    return target === undefined
-      ? Object.freeze({ kind: "local", window })
-      : Object.freeze({ kind: "read", target, window });
+    return Object.freeze({ kind: "read", target: read, window });
   };
 }

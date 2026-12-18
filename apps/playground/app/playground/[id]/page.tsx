@@ -1,3 +1,4 @@
+import { localNative } from "@/lib/local-native";
 import { Workspace } from "../workspace";
 
 /**
@@ -5,5 +6,5 @@ import { Workspace } from "../workspace";
  * and asks the server for it; only the visitor who started it gets it back.
  */
 export default function ConversationPage() {
-  return <Workspace />;
+  return <Workspace localNative={localNative} />;
 }

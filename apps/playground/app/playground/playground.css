@@ -1899,6 +1899,23 @@ footer .lab-links a:hover {
   font-size: 14px;
 }
 
+.native-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 22px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.native-controls select {
+  max-width: 100%;
+  font: inherit;
+}
+.native-disclosure p {
+  margin: 6px 0;
+}
+
 /* §8.10 Direct Conversations: the invitation, the live thread, the way in. */
 .direct-bar {
   display: flex;

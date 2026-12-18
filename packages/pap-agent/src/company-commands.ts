@@ -85,7 +85,7 @@ import type { Connection, Run } from "./runtime";
 export type Answer =
   | { company: string }
   | { together: string[] }
-  | { connect: string }
+  | { connect: string; offerId?: string }
   | { remove: string[] }
   | { keep: string[] }
   | { swap: { connect: string; remove?: string | undefined } }
@@ -206,6 +206,15 @@ export function readAnswer(value: unknown): Answer | undefined {
     )
       return undefined;
     return { resume, ...(resumeId !== undefined ? { resumeId } : {}) };
+  }
+  if ("offerId" in value) {
+    const { connect, offerId, ...other } = value as Record<string, unknown>;
+    return origin(connect) &&
+      typeof offerId === "string" &&
+      RESUME_ID_PATTERN.test(offerId) &&
+      !Object.keys(other).length
+      ? { connect, offerId }
+      : undefined;
   }
   const [[kind, named] = [], ...more] = Object.entries(value);
   if (more.length) return undefined;
@@ -456,10 +465,15 @@ export function connectOfferChoice(
   run: Pick<Run, "connections" | "former" | "language">,
   company: Nameable,
   catalog: readonly Nameable[],
+  offerId?: string,
 ): Choice {
   const origin = originOf(company);
   return {
-    ...choice(run, { connect: origin }, catalog),
+    ...choice(
+      run,
+      { connect: origin, ...(offerId ? { offerId } : {}) },
+      catalog,
+    ),
     connectOffer: { origin, name: company.name },
   };
 }

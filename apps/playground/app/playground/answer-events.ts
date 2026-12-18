@@ -10,7 +10,7 @@ import {
   deltaSequence,
   type AnswerDelta,
 } from "@poppy-lab/pap-channel";
-import type { ChatReply } from "./playground-state";
+import type { ChatReply, NativeDisclosure } from "./playground-state";
 import type { Message } from "./companies";
 
 export type { AnswerDelta };
@@ -101,6 +101,23 @@ export function isChatReply(value: unknown): value is ChatReply {
       "excludedTasks",
       "skills",
     ].every((field) => optional(value[field], (v) => list(v, record)))
+  );
+}
+
+/** The draft preview names the selected Company and carries wire text as-is. */
+export function isNativeDisclosure(
+  value: unknown,
+  origin: string | undefined,
+): value is NativeDisclosure {
+  return (
+    record(value) &&
+    string(value.company) &&
+    value.company === origin &&
+    string(value.id) &&
+    value.id.length > 0 &&
+    string(value.operation) &&
+    string(value.url) &&
+    string(value.body)
   );
 }
 

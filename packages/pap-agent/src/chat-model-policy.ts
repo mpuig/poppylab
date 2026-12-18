@@ -1,27 +1,24 @@
 import type { ProposalRef } from "./approval-question";
 import { waitingProposals } from "./chat-decisions";
+import { soleApproval } from "./operation-policy";
 import { wordsAllowed } from "./operation-disclosure";
 import { heldFor, withoutModel } from "./chat-answers";
 import type { ChatRequest } from "./chat-body";
 import { answers } from "./company-commands";
 import { MAX_CONNECTIONS, originOf } from "./connections";
-import type { Operation, Run } from "./runtime";
-
-function finishedDecision(op: Operation | undefined) {
-  return (
-    (op?.state === "succeeded" || op?.state === "declined") &&
-    op.request === undefined
-  );
-}
+import type { Run } from "./runtime";
+import {
+  answeredCard,
+  finishedDecision,
+  noPendingReadWork,
+} from "./read-continuity";
 
 /** One exact manual card. Never widen a local review to the other proposals
  * that the shared operation_terms tool could otherwise enumerate. */
 export function reviewCard(run: Run, ref: ProposalRef) {
-  const open = run.asking;
-  if (!open || !("approve" in open) || open.which || open.approve.length !== 1)
-    return;
-  const asked = open.approve[0]!;
+  const asked = soleApproval(run.asking);
   if (
+    !asked ||
     asked.company !== ref.company ||
     asked.proposal !== ref.proposal ||
     asked.revision !== ref.revision
@@ -53,105 +50,68 @@ export function reviewCard(run: Run, ref: ProposalRef) {
     return card;
 }
 
-/** The account action can finish a card outside chat. The next read may
- * consume its obsolete prompt, never a choice or a different revision. */
-function answeredPrompt(run: Run) {
-  const open = run.asking;
-  if (!open || !("approve" in open) || open.which || open.approve.length !== 1)
-    return false;
-  const ref = open.approve[0]!;
-  const matches = run.connections.filter((c) => originOf(c) === ref.company);
-  const ops = matches.length === 1 && matches[0]!.operations;
-  if (!ops || !Object.hasOwn(ops, ref.proposal)) return false;
-  const op = ops[ref.proposal];
-  return (
-    op?.operation_id === ref.proposal &&
-    op.revision === ref.revision &&
-    finishedDecision(op)
-  );
+/** Only reads can consume a matching question already settled outside chat. */
+export function canContinueRead(run: Run) {
+  return (!run.asking || !!answeredCard(run)) && noPendingReadWork(run, true);
 }
 
-/** Only an explicit local review can keep an open approval question. */
+/** Only an exact local review can keep an open approval question. */
 export function supportsNativeRead(
   request: ChatRequest,
   run: Run,
   mode: ProposalRef | "continue" | "idle" = "idle",
+  serverKey = false,
 ): boolean {
   const review = typeof mode === "object" ? mode : undefined;
   const { body } = request;
   if (
     request.provider !== "openai-compatible" ||
-    !request.modelConfig.apiKey ||
+    (!request.modelConfig.apiKey && !serverKey) ||
     request.direct ||
     body.answer !== undefined ||
     body.url !== undefined
   )
     return false;
   if (
-    (review
-      ? !reviewCard(run, review)
-      : run.asking && !(mode === "continue" && answeredPrompt(run))) ||
-    run.removing ||
-    run.waiting !== undefined ||
-    run.displacedApprovals?.length ||
-    run.former?.length
+    body.company !== undefined &&
+    !run.connections.some((c) => originOf(c) === body.company)
   )
     return false;
-  if (
-    run.connections.some(
-      (c) =>
-        c.auth ||
-        c.resume ||
-        c.conversation ||
-        // Retained outcomes are not pending work. Contact still requires
-        // the plan's own selection, capability and dispatch checks.
-        (!review &&
-          Object.values(c.operations ?? {}).some(
-            (op) => mode !== "continue" || !finishedDecision(op),
-          )),
-    )
-  )
-    return false;
-  return (
-    body.company === undefined ||
-    run.connections.some((c) => originOf(c) === body.company)
-  );
+  if (review)
+    return !!reviewCard(run, review) && noPendingReadWork(run, false, true);
+  return mode === "continue"
+    ? canContinueRead(run)
+    : !run.asking && noPendingReadWork(run, false);
 }
 
 /** A navigation turn cannot even open, refresh, or consume a pending question. */
-export function taskNavigationIdle(run: Run, allowFinished = false) {
-  return (
-    !run.archived &&
-    !run.asking &&
-    !run.removing &&
-    run.waiting === undefined &&
-    !run.displacedApprovals?.length &&
-    !run.former?.length &&
-    !run.connections.some(
-      (c) =>
-        c.auth ||
-        c.resume ||
-        c.conversation ||
-        Object.values(c.operations ?? {}).some(
-          (op) => !allowFinished || !finishedDecision(op),
-        ),
-    )
-  );
+function navigationBlocked(run: Run) {
+  return run.archived || run.asking;
 }
 
-export function supportsTaskNavigation(
+export function taskNavigationIdle(run: Run, allowFinished = false) {
+  return !navigationBlocked(run) && noPendingReadWork(run, allowFinished);
+}
+
+/** An idle navigation ceiling excludes even retained decision outcomes. */
+export function nativeLocalCeiling(
   request: ChatRequest,
   run: Run,
-  allowFinished = false,
+  serverKey = false,
 ) {
-  // Only text, model settings and a locale hint are meaningful here.
-  return (
-    supportsNativeRead(request, run, allowFinished ? "continue" : "idle") &&
-    taskNavigationIdle(run, allowFinished) &&
-    Object.keys(request.body).every((key) =>
-      ["message", "provider", "apiKey", "model", "language"].includes(key),
+  if (!supportsNativeRead(request, run, "continue", serverKey)) return;
+  // Only text, model settings and a locale hint are meaningful for navigation.
+  if (
+    navigationBlocked(run) ||
+    Object.keys(request.body).some(
+      (key) =>
+        !["message", "provider", "apiKey", "model", "language"].includes(key),
     )
-  );
+  )
+    return "read";
+  return run.connections.some((c) => Object.keys(c.operations ?? {}).length)
+    ? "navigation"
+    : "idle";
 }
 
 type ModelUse =

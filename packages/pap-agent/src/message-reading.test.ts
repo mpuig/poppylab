@@ -69,6 +69,121 @@ const conversation = (
   ...(language ? { language } : {}),
 });
 
+it("only skips routing on an explicit complete local reading", () => {
+  const { input, ids } = readingInput(
+    conversation([]),
+    undefined,
+    catalog,
+    now,
+    true,
+  );
+  const raw = {
+    language: "en",
+    kind: "note",
+    mentions: [],
+    companies: [],
+    follows_on: false,
+    answer: null,
+    address: null,
+    command: null,
+    outcome: null,
+    besides: null,
+    only_acknowledges: null,
+    because: null,
+  };
+  const local = (patch: object) =>
+    parseReading(
+      JSON.stringify({ ...raw, ...patch }),
+      "My notebook is blue.",
+      input,
+      ids,
+    )?.localOnly;
+  expect(local({})).toBe(true);
+  expect(local({ kind: "about_conversation", language: null })).toBe(true);
+  for (const key of Object.keys(raw))
+    expect(local({ [key]: undefined })).toBeUndefined();
+  for (const patch of [
+    { language: "invalid" },
+    { kind: "request" },
+    { follows_on: true },
+    { mentions: ["unknown"] },
+    { companies: ["unknown"] },
+    { command: "bad" },
+    { answer: {} },
+    { outcome: {} },
+    { address: food },
+    { because: "My" },
+    { besides: "blue" },
+    { only_acknowledges: "ok" },
+    { sole_target: "unknown" },
+    { extra: null },
+  ])
+    expect(local(patch)).toBeUndefined();
+  input.identify_target = true;
+  expect(local({})).toBeUndefined();
+});
+
+it("only carries optional target evidence for a complete uncontested startup request", () => {
+  const { input, ids, options, companies } = readingInput(
+    conversation([]),
+    undefined,
+    catalog,
+    now,
+    true,
+  );
+  const id = input.companies[0]!.id;
+  const message = "Ask Lantern Noodle Bar for the menu";
+  const raw = {
+    language: "en",
+    kind: "request",
+    mentions: [id],
+    sole_target: id,
+    companies: [],
+    follows_on: false,
+    answer: null,
+    address: null,
+    command: null,
+    outcome: null,
+    besides: null,
+    only_acknowledges: null,
+    because: null,
+  };
+  const target = (patch: object) =>
+    parseReading(
+      JSON.stringify({ ...raw, ...patch }),
+      message,
+      input,
+      ids,
+      options,
+      companies,
+    )?.soleTarget;
+  expect(target({})).toBeUndefined();
+  input.identify_target = true;
+  expect(target({})).toBe(food);
+  for (const patch of [
+    { kind: "note" },
+    { kind: "connection_status" },
+    { mentions: [id, "unknown"] },
+    { mentions: [id, id] },
+    { mentions: [] },
+    { sole_target: "unknown" },
+    { sole_target: null },
+    { extra: null },
+    { language: undefined },
+    { language: "unknown" },
+    { follows_on: true },
+    { answer: {} },
+    { command: "connect" },
+    { outcome: {} },
+    { besides: "more" },
+    { only_acknowledges: "ok" },
+    { address: food },
+    { companies: [id] },
+    { because: message },
+  ])
+    expect(target(patch)).toBeUndefined();
+});
+
 it("keeps connection status local only when the reading reports no other intent", () => {
   const { input, ids } = readingInput(
     conversation([]),

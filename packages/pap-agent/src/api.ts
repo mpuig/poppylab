@@ -18,7 +18,7 @@ import type { AgentStep } from "./agent-steps";
 import { connectCompany } from "./connecting";
 import { originOf, type CompanyRef } from "./connections";
 import type { ConnectionView, FormerView } from "./conversation-view";
-import { allowedLocalOrigins, serving } from "./deployment";
+import { allowedLocalOrigins, publicMode, serving } from "./deployment";
 import { conversationNotFound, overBudget } from "./limits";
 import { spokenProposal } from "./approval-question";
 import { hideLinkSecrets } from "./link-display";
@@ -611,16 +611,45 @@ async function turn(
   id: string,
   body: Record<string, unknown>,
   options: TurnOptions = {},
+  messageInput?: {
+    text: string;
+    noDecisions?: true;
+    company?: string;
+    model?: ModelChoice;
+    language?: string;
+  },
 ): Promise<Result<TurnResult>> {
   const found = await findConversation(caller, id);
   if (!found.ok) return found;
-  const done = await chatTurn(
+  let done: Awaited<ReturnType<typeof chatTurn>> | undefined;
+  if (
+    messageInput &&
+    options.voice === true &&
+    process.env.NODE_ENV === "development" &&
+    !publicMode()
+  ) {
+    const { canUseLocalVoiceNative, localVoiceNativeTurn } =
+      await import("./local-native-voice");
+    if (
+      canUseLocalVoiceNative(caller, found.value.run, messageInput, options)
+    ) {
+      done = await localVoiceNativeTurn(
+        caller,
+        id,
+        found.value.run,
+        messageInput,
+        options,
+      );
+    }
+  }
+  done ??= await chatTurn(
     {
       read: async () => ({ ...body, companies: true }),
       conversation: id,
       requireConversation: true,
       stream: options.stream,
       voice: options.voice,
+      signal: options.signal,
     },
     caller,
   );
@@ -679,6 +708,7 @@ const model = (choice: ModelChoice | undefined) => ({
  * given the model's answer as it is written (`answer-stream.ts`).
  */
 export type TurnOptions = {
+  signal?: AbortSignal | undefined;
   stream?: TurnStream | undefined;
   voice?: boolean | undefined;
 };
@@ -714,6 +744,7 @@ export async function sendMessage(
       ...(input.language !== undefined ? { language: input.language } : {}),
     },
     options,
+    input,
   );
 }
 

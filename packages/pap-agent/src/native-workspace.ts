@@ -2,7 +2,7 @@
  * durable preference, bearer token or permission is created by select(). */
 import { createHash } from "node:crypto";
 import { openApiTools } from "@poppy-lab/pap-client";
-import { apiContract } from "./openapi-runtime";
+import { apiContract, type InspectedProposals } from "./openapi-runtime";
 import type { ProposalRef } from "./approval-question";
 import { originOf } from "./connections";
 import type { Run } from "./run-types";
@@ -75,7 +75,12 @@ export type ReadHint = {
 type HintMode = "direct" | "recent";
 const hints = new WeakMap<
   NativeSelection,
-  { mode: HintMode; reads?: ReadHint[]; inspected?: string }
+  {
+    mode: HintMode;
+    reads?: ReadHint[];
+    inspected?: string;
+    proposals?: InspectedProposals;
+  }
 >();
 export function readHints(selection: NativeSelection) {
   return hints.get(selection);
@@ -120,18 +125,24 @@ const previews = new WeakMap<
 >();
 
 export type Preparation = {
-  localDraft?: true;
   priorPayload?: string;
   sources?: ReadonlyMap<string, string>;
-  authorizedPayload?: string;
-  authorizedPost?: NonNullable<Disclosure["post"]>;
   message: string;
   operation: string;
   contract: string;
   revision?: { ref: ProposalRef; schema: ReadHint["schema"] };
   optionalSchema?: ReadHint["schema"];
+  draftOptions?: InspectedProposals["options"];
+  requirePreview?: true;
   current: () => boolean;
-};
+} & (
+  | { kind: "draft" }
+  | {
+      kind: "disclosed";
+      authorizedPayload: string;
+      authorizedPost?: NonNullable<Disclosure["post"]>;
+    }
+);
 /** Only the definition and exact reference survive a successful preparation. */
 const revisions = new WeakMap<
   NativeSelection,
@@ -191,7 +202,7 @@ export function publishDisclosure(
   request: Preparation,
   payload: string,
 ) {
-  if (!request.localDraft || !request.current()) return;
+  if (request.kind !== "draft" || !request.current()) return;
   const card = Object.freeze({
     company: selection.company,
     operation: request.operation,
@@ -244,14 +255,8 @@ export class NativeWorkspace {
   #selection: NativeSelection | undefined;
   readonly #mode: "list" | HintMode;
 
-  readonly #legacy: boolean;
-
-  constructor(
-    mode: "list" | HintMode = "list",
-    experiment?: "legacy-experiment",
-  ) {
+  constructor(mode: "list" | HintMode = "list") {
     this.#mode = mode;
-    this.#legacy = experiment === "legacy-experiment";
   }
 
   get selection() {
@@ -265,27 +270,29 @@ export class NativeWorkspace {
     this.#selection = undefined;
   }
 
-  /** Historical rehearsals only. Ordinary workspaces stage locally first. */
-  prepare(operation: string, message: string): NativePreparation {
-    this.#requireLegacy();
-    return this.#ticket(operation, message);
-  }
-
-  #requireLegacy() {
-    if (!this.#legacy)
-      throw Error("Draft and disclose the exact arguments first");
-  }
-
-  #ticket(operation: string, message: string): NativePreparation {
+  #ticket(
+    operation: string,
+    message: string,
+    schema?: ReadHint["schema"],
+    draftOptions?: Preparation["draftOptions"],
+  ): NativePreparation {
     const selection = this.selection;
     const contract = selection && inspectedContract(selection);
-    if (!selection || !contract || !operation || !message.trim())
+    if (
+      !selection ||
+      !contract ||
+      (!operation && !draftOptions?.length) ||
+      !message.trim()
+    )
       throw Error("Select and inspect the Company first");
     const ticket = Object.freeze({ selection });
     const expires = Date.now() + 120000;
     previews.delete(selection);
     latest.set(selection, ticket);
     preparations.set(ticket, {
+      kind: "draft",
+      ...(schema ? { optionalSchema: structuredClone(schema) } : {}),
+      ...(draftOptions ? { draftOptions, requirePreview: true as const } : {}),
       message,
       operation,
       contract,
@@ -297,23 +304,34 @@ export class NativeWorkspace {
     return ticket;
   }
 
-  /** Historical model-selected arguments, without a disclosure card. */
-  offer(operation: string, schema: ReadHint["schema"], message: string) {
-    this.#requireLegacy();
-    return this.#withSchema(operation, schema, message);
-  }
-
-  #withSchema(operation: string, schema: ReadHint["schema"], message: string) {
-    const ticket = this.#ticket(operation, message);
-    preparations.get(ticket)!.optionalSchema = structuredClone(schema);
-    return ticket;
-  }
-
   /** Local staging only. Even an eager model receives no Company tools. */
   draft(operation: string, schema: ReadHint["schema"], message: string) {
-    const ticket = this.#withSchema(operation, schema, message);
-    preparations.get(ticket)!.localDraft = true;
-    return ticket;
+    return this.#ticket(operation, message, schema);
+  }
+
+  /** Offer local drafts from the inspected contract, not Company executors.
+   * Never truncate the choices to a misleading subset. */
+  draftFromContract(message: string) {
+    const { options } = this.#catalog();
+    return this.#ticket("", message, undefined, options);
+  }
+
+  #catalog() {
+    const selection = this.selection;
+    const catalog = selection && hints.get(selection)?.proposals;
+    if (
+      !selection ||
+      !catalog ||
+      catalog.contract !== inspectedContract(selection) ||
+      new URL(catalog.url).origin !== selection.company
+    )
+      throw Error("Inspect the selected contract first");
+    return catalog;
+  }
+
+  previewDraft(card: Disclosure) {
+    const { url, json } = this.#catalog();
+    return this.previewPost(card, url, JSON.parse(json));
   }
 
   get disclosure() {
@@ -321,19 +339,25 @@ export class NativeWorkspace {
     return preview?.request.current() ? preview.card : undefined;
   }
 
-  /** Render an exact URL and JSON body locally when arguments are not the
-   * wire body. Replace the card, never grant a ticket or perform discovery. */
-  async previewPost(card: Disclosure, specUrl: string, document: unknown) {
+  #preview(card: Disclosure, error = "Disclosure unavailable") {
     const selection = this.selection;
     const preview = selection && previews.get(selection);
-    const spec = JSON.parse(JSON.stringify(document));
     if (
       !selection ||
       !preview ||
-      this.disclosure !== card ||
-      card.post ||
-      apiContract(specUrl, spec) !== preview.request.contract
+      preview.card !== card ||
+      !preview.request.current()
     )
+      throw Error(error);
+    return { selection, preview };
+  }
+
+  /** Render an exact URL and JSON body locally when arguments are not the
+   * wire body. Replace the card, never grant a ticket or perform discovery. */
+  async previewPost(card: Disclosure, specUrl: string, document: unknown) {
+    const { selection, preview } = this.#preview(card);
+    const spec = JSON.parse(JSON.stringify(document));
+    if (card.post || apiContract(specUrl, spec) !== preview.request.contract)
       throw Error("Disclosure unavailable");
     let post: Disclosure["post"];
     const tools = openApiTools(spec, specUrl, {
@@ -367,28 +391,22 @@ export class NativeWorkspace {
   /** Explicit host action on the exact displayed card, never a model tool.
    * Preserve the original deadline, selection, contract and operation. */
   disclose(card: Disclosure, message: string) {
-    const selection = this.selection;
-    const preview = selection && previews.get(selection);
-    if (
-      !selection ||
-      !preview ||
-      preview.card !== card ||
-      !preview.request.current() ||
-      !message.trim()
-    )
+    const { selection, preview } = this.#preview(card);
+    if ((preview.request.requirePreview && !card.post) || !message.trim())
       throw Error("Disclosure unavailable");
     previews.delete(selection);
     const ticket = Object.freeze({ selection });
-    const { operation, contract, optionalSchema, revision, current } =
+    const { operation, contract, optionalSchema, revision, current, sources } =
       preview.request;
     if (!optionalSchema && !revision) throw Error("Missing disclosure schema");
     preparations.set(ticket, {
+      kind: "disclosed",
       operation,
       contract,
       message,
       ...(revision ? { revision } : { optionalSchema: optionalSchema! }),
       current,
-      ...(preview.request.sources ? { sources: preview.request.sources } : {}),
+      ...(sources ? { sources } : {}),
       authorizedPayload: card.payload,
       ...(card.post ? { authorizedPost: card.post } : {}),
     });
@@ -398,14 +416,8 @@ export class NativeWorkspace {
   /** Explicitly retire a local preview before editing it. No outbound ticket
    * survives an edit, including an interrupted or unsuccessful edit. */
   redraft(card: Disclosure, message: string) {
-    const selection = this.selection;
-    const preview = selection && previews.get(selection);
-    if (
-      !preview ||
-      this.disclosure !== card ||
-      card.replaces ||
-      !preview.request.optionalSchema
-    )
+    const { preview } = this.#preview(card, "Draft unavailable");
+    if (card.replaces || !preview.request.optionalSchema)
       throw Error("Draft unavailable");
     const ticket = this.draft(
       card.operation,
@@ -414,6 +426,7 @@ export class NativeWorkspace {
     );
     const next = preparations.get(ticket)!;
     next.priorPayload = card.payload;
+    if (preview.request.requirePreview) next.requirePreview = true;
     if (preview.request.sources) next.sources = preview.request.sources;
     return ticket;
   }
@@ -456,19 +469,8 @@ export class NativeWorkspace {
     return ticket;
   }
 
-  draftRevision(ref: ProposalRef, message: string) {
-    const ticket = this.#revision(ref, message);
-    preparations.get(ticket)!.localDraft = true;
-    return ticket;
-  }
-
-  revise(ref: ProposalRef, message: string) {
-    this.#requireLegacy();
-    return this.#revision(ref, message);
-  }
-
   /** Permit one optional replacement of this exact card, not a new operation. */
-  #revision(ref: ProposalRef, message: string) {
+  draftRevision(ref: ProposalRef, message: string) {
     const selection = this.selection;
     const hint = selection && revisions.get(selection);
     if (

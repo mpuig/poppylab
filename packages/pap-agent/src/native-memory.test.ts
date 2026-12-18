@@ -1,9 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { connected } from "./company-fixture";
+import * as pap from "@poppy-lab/pap-client";
+import { connected, discovered } from "./company-fixture";
+import { forgetConversationMemory } from "./local-memory";
 import { answerConversation } from "./model-conversation";
+import type { NativeInput } from "./native-admission";
+import { nativeChatTurn } from "./native-entry";
 import { beforeCut, type Observation } from "./native-memory-fixture";
+import { NativeWorkspace } from "./native-workspace";
 import type { Run } from "./run-types";
+import { createRun, loadRun, memoryBackend, releaseRun } from "./runs";
+import { runWithAgentRuntime } from "./runtime-config";
 import * as memory from "./session-memory";
+import type { Caller } from "./web";
 import {
   forgetCompany,
   recordOwn,
@@ -459,4 +467,236 @@ it("never promotes private transcript-only text, outcomes, direct turns or clone
       rows: [],
     },
   );
+});
+
+it("fences Native reads and draft disclosure after forgetConversationMemory without erasing transcript or ledger", async () => {
+  const fetch = vi.fn(() => {
+    throw Error("Offline only");
+  });
+  vi.stubGlobal("fetch", fetch);
+  const identity = await pap.createIdentity();
+  const visitor = "native-forget-owner";
+  const caller: Caller = {
+    authentic: true,
+    localDev: true,
+    ip: "127.0.0.1",
+    origin: "http://localhost:3000",
+    user: () => visitor,
+    signIns: { holds: () => false, bind: () => {}, release: () => {} },
+  };
+  const privateContext = "Private balance note: blue-larch.";
+  const summaryText = "Earlier private note: silver-birch.";
+  const schema = {
+    type: "object",
+    properties: { amount: { type: "integer" } },
+    required: ["amount"],
+  };
+  const specUrl = `${cedar}/poppy/openapi.json`;
+  const balanceUrl = `${cedar}/api/balance`;
+  const spec = {
+    servers: [{ url: cedar }],
+    paths: {
+      "/api/balance": {
+        get: { operationId: "read_balance", "x-poppy-scopes": ["poppy:read"] },
+      },
+      "/api/transfer": {
+        post: {
+          operationId: "propose_transfer",
+          "x-poppy-proposal": true,
+          "x-poppy-scopes": ["poppy:write"],
+          responses: { 403: { description: "Approval required" } },
+          requestBody: { content: { "application/json": { schema } } },
+        },
+      },
+    },
+  };
+  const discover = vi
+    .spyOn(pap, "discoverCompany")
+    .mockImplementation(async (url) => {
+      if (url !== cedar) throw Error("Unexpected Company discovery");
+      return discovered(cedar, "Cedar Bank");
+    });
+  const request = vi
+    .spyOn(pap, "protocolRequest")
+    .mockImplementation(async (url, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        if (url === `${cedar}/.well-known/oauth-protected-resource`)
+          return { resource: cedar, authorization_servers: [cedar] };
+        if (url === specUrl) return spec;
+        if (url === balanceUrl) return { balance: 319 };
+      }
+      throw Error("Unexpected Company request");
+    });
+  const model = vi
+    .spyOn(await import("./observed-model"), "runModel")
+    .mockRejectedValue(new Error("Unexpected model call"));
+
+  await runWithAgentRuntime(
+    {
+      serving: true,
+      identity: JSON.stringify(identity),
+      storage: memoryBackend(),
+      accountOrigins: [cedar],
+    },
+    async () => {
+      const held = await createRun(visitor);
+      const { id, run } = held;
+      const bank = {
+        ...connected(cedar, "Cedar Bank", "poppy:read poppy:write"),
+        incarnation: "cedar-connection",
+        consentVersion: 1,
+        companyAccount: "cedar-account",
+        visitor,
+        dpop: identity.privateKey,
+        operations: {
+          earlier: {
+            operation_id: "earlier",
+            revision: "r1",
+            state: "declined" as const,
+            terms: { amount: 10 },
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          },
+        },
+      };
+      run.connections = [bank];
+      recordTurn(run, bank, "What was the balance note?", privateContext);
+      run.summary = {
+        text: summaryText,
+        through: 1,
+        at: Date.now(),
+        accounts: [cedar],
+        companies: [cedar],
+        held: { [cedar]: bank.companyAccount },
+      };
+      expect(await releaseRun(visitor, held)).toBe(true);
+
+      const saved = async () => (await loadRun(visitor, id))!;
+      const turn = (
+        message: string,
+        control: Pick<NativeInput, "nativeRead" | "nativePrepare">,
+      ) =>
+        nativeChatTurn(
+          {
+            conversation: id,
+            requireConversation: true,
+            ...control,
+            read: async () => ({
+              message,
+              company: cedar,
+              provider: "openai-compatible",
+              model: "gpt-6-luna",
+              apiKey: "offline-fixture",
+            }),
+          },
+          caller,
+        );
+      const draftWorkspace = new NativeWorkspace("direct");
+      const draftSelection = draftWorkspace.select(await saved(), cedar);
+      const readMessage = "Read the current balance.";
+      model.mockImplementationOnce(async (_provider, _messages, tools) => {
+        await tools.list_reads!.execute({});
+        await tools.call_read!.execute({ ref: "r1", args: "{}" });
+        return "Read complete.";
+      });
+      expect(
+        (await turn(readMessage, { nativeRead: draftSelection })).status,
+      ).toBe(200);
+      expect(request.mock.calls.map(([url]) => url)).toContain(balanceUrl);
+      expect(JSON.stringify(model.mock.calls[0]?.[1])).toContain(
+        privateContext,
+      );
+      expect(JSON.stringify(model.mock.calls[0]?.[1])).toContain(summaryText);
+
+      const draftMessage = "Draft a transfer of EUR 15, but don't send it.";
+      const draft = draftWorkspace.draft(
+        "propose_transfer",
+        schema,
+        draftMessage,
+      );
+      model.mockImplementationOnce(async (_provider, _messages, tools) => {
+        await tools.draft_terms!.execute({ amount: 15 });
+        return "Draft only.";
+      });
+      expect((await turn(draftMessage, { nativePrepare: draft })).status).toBe(
+        200,
+      );
+      const card = await draftWorkspace.previewPost(
+        draftWorkspace.disclosure!,
+        specUrl,
+        spec,
+      );
+      expect(card.post).toEqual({
+        url: `${cedar}/api/transfer`,
+        body: '{"amount":15}',
+      });
+
+      // A separate handle makes the stale read and disclosure independent.
+      const snapshot = await saved();
+      const readSelection = new NativeWorkspace("direct").select(
+        snapshot,
+        cedar,
+      );
+      const before = snapshot.run;
+      expect(JSON.stringify(before.transcript)).toContain(privateContext);
+      expect(before.connections[0]?.operations).toEqual(bank.operations);
+      model.mockClear();
+      request.mockClear();
+      discover.mockClear();
+      expect(await forgetConversationMemory(caller, id)).toBe("forgotten");
+
+      const disclosureMessage = "Request official terms.";
+      const disclosure = draftWorkspace.disclose(card, disclosureMessage);
+      const denied = await turn(disclosureMessage, {
+        nativePrepare: disclosure,
+      });
+      const stale = await turn(readMessage, { nativeRead: readSelection });
+      for (const reply of [denied, stale]) {
+        expect(reply).toMatchObject({
+          status: 400,
+          body: { code: "unsupported_native_turn" },
+        });
+        expect(reply.entries ?? []).toEqual([]);
+      }
+      expect(model).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+
+      const cleared = await saved();
+      expect(cleared.run.history).toEqual([]);
+      expect(cleared.run.summary).toBeUndefined();
+      expect(cleared.run.transcript).toEqual(before.transcript);
+      expect(cleared.run.connections[0]?.operations).toEqual(
+        before.connections[0]?.operations,
+      );
+      const fresh = new NativeWorkspace("direct").select(cleared, cedar);
+      const recall = "What was the earlier private balance note?";
+      model.mockResolvedValueOnce("I don't have that note in memory.");
+      const answer = await turn(recall, { nativeRead: fresh });
+      expect(answer).toMatchObject({
+        status: 200,
+        body: { text: "I don't have that note in memory." },
+      });
+      expect(model).toHaveBeenCalledTimes(1);
+      const [, messages, tools, config] = model.mock.calls[0]!;
+      expect(messages.at(-1)).toEqual({ role: "user", content: recall });
+      expect(Object.keys(tools).sort()).toEqual([
+        "calculate",
+        "call_read",
+        "list_reads",
+      ]);
+      expect(config?.context).toEqual(expect.any(String));
+      expect(JSON.stringify([messages, config?.context])).not.toMatch(
+        /blue-larch|silver-birch/,
+      );
+      expect(request).not.toHaveBeenCalled();
+      expect(discover).not.toHaveBeenCalled();
+      const after = (await saved()).run;
+      expect(after.transcript?.slice(0, before.transcript?.length)).toEqual(
+        before.transcript,
+      );
+      expect(after.connections[0]?.operations).toEqual(
+        before.connections[0]?.operations,
+      );
+    },
+  );
+  expect(fetch).not.toHaveBeenCalled();
 });

@@ -52,7 +52,7 @@ import {
 } from "./task-routing-context";
 import { rememberedTasks } from "./task-memory";
 import type { ApiTool } from "@poppy-lab/pap-client";
-import { namedBy, namedFully, routingNames } from "./company-names";
+import { namedBy, namedFully, pointsAt, routingNames } from "./company-names";
 import {
   companyName,
   connectionAt,
@@ -582,6 +582,7 @@ export function localTaskRoute(
  * approval.
  */
 type CompanyRoutingOptions = {
+  addressedStartup?: true;
   catalog?: readonly CatalogCompany[];
   ask?: AskModel;
   timeout?: number;
@@ -669,6 +670,27 @@ export async function routeCompany(
     correction && /\b(?:not|except|sin|excepto)\b|[,;:]\s*no\b/iu.test(message);
   if (rejectedTarget && namedConnected.length + namedOthers.length === 1)
     return { ask: [...run.connections], why: "none" };
+  // The local reader can supply routing evidence, never a structured choice
+  // or consent. With a connection, only that live catalog entry is eligible.
+  if (
+    how.addressedStartup &&
+    !correction &&
+    !conflict &&
+    matches.length === 1
+  ) {
+    const target = matches[0]!;
+    if (
+      target.allowPrefix &&
+      pointsAt(message, target, true) &&
+      (await reading())?.soleTarget === originOf(target.item)
+    ) {
+      if (!run.connections.length && namedOthers.length === 1)
+        return { offer: namedOthers[0]!, why: "name" };
+      if (run.connections.length === 1 && namedConnected.length === 1)
+        return { connection: namedConnected[0]! };
+    }
+    if (how.localStatusReady?.()) return { none: true };
+  }
   const [only, ...rest] = run.connections;
   // Nothing to choose between: the only Company, with no other to offer.
   if (only && !rest.length && !others.length)

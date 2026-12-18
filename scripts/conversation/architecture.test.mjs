@@ -47,9 +47,9 @@ test("pairs two frozen scripts, distinguishes routing fallback and checks runtim
     report.controls.map((c) => [c.posts, c.revision]),
     [
       [0, null],
-      [1, "r1"],
+      [0, null],
       [0, "r1"],
-      [1, "r2"],
+      [0, "r1"],
     ],
   );
 });

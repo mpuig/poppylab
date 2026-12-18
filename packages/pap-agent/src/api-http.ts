@@ -517,7 +517,9 @@ async function turned(
   run: (options: TurnOptions) => Promise<Result<TurnResult>>,
 ) {
   const voice = request.headers.get("poppy-voice") === "1";
-  const base: TurnOptions = voice ? { voice: true } : {};
+  const base: TurnOptions = voice
+    ? { voice: true, signal: request.signal }
+    : {};
   if (!wantsEvents(request)) return answer(await run(base));
   return turnEvents(async (send) => {
     const said = answerStream(send);

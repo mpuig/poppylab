@@ -36,6 +36,8 @@ const MAX_REDIRECTS = 3;
 
 export interface DiscoveryOptions {
   allowedPrivateOrigins?: readonly string[];
+  /** Require this origin for every discovery fetch, including redirects and metadata. */
+  requiredOrigin?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -308,6 +310,7 @@ async function fetchJsonSafely(
   options: Required<
     Pick<DiscoveryOptions, "allowedPrivateOrigins" | "fetchImpl" | "timeoutMs">
   > & {
+    requiredOrigin?: string;
     request?: RequestInit;
     protocol?: boolean;
     mcp?: boolean;
@@ -342,6 +345,11 @@ async function fetchJsonSafely(
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     signal.throwIfAborted();
+    if (
+      options.requiredOrigin !== undefined &&
+      currentUrl.origin !== options.requiredOrigin
+    )
+      throw new Error("Discovery request outside the required origin");
     checkCooldown(currentUrl.origin);
     // Cloudflare Workers have no DNS API or socket pinning, and their `fetch`
     // can't reach private networks. There, only public HTTPS hostnames and
@@ -656,6 +664,9 @@ export async function discoverCompany(
   const trace: DiscoveryTraceStep[] = [];
   const settings = {
     allowedPrivateOrigins: options.allowedPrivateOrigins ?? [],
+    ...(options.requiredOrigin !== undefined
+      ? { requiredOrigin: options.requiredOrigin }
+      : {}),
     fetchImpl: options.fetchImpl ?? fetch,
     timeoutMs: options.timeoutMs ?? 8_000,
   };

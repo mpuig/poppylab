@@ -22,6 +22,9 @@
  * playground are the real ones (`servers.ts`).
  */
 import type { BrowserContext, Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { LOGS } from "./servers.ts";
 import { expect, test } from "./fixtures.ts";
 
 const FERNWICK = "Fernwick Power & Light";
@@ -170,7 +173,14 @@ test("one long conversation keeps everything where it arose", async ({
 
   // 1. Fernwick ---------------------------------------------------------
   const fernwick: string[] = [];
+  const modelLog = () => readFile(join(LOGS, "model.log"), "utf8");
+  const start = (await modelLog()).length;
   await send(page, "¿Qué tarifas tiene Fernwick Power & Light?");
+  // One reading, one Company tool and its answer. No separate router.
+  const requests = (await modelLog()).slice(start).trim().split("\n");
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toContain("sole_target");
+  expect(requests[1]).toContain("company_agent_send");
   // Iris connects it and says so, then answers, with its agent's own words
   // folded under the answer; the guide's sign-in follows.
   fernwick.push(

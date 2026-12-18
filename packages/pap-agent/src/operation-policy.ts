@@ -19,6 +19,13 @@ export const closesRevision = (
   op.state === "declined" ||
   (op.state === "expired" && op.userSaid?.outcome === "not_done");
 
+/** A revision named by the saved question, not permission to act on it. */
+export function soleApproval(open: Run["asking"]) {
+  return open && "approve" in open && !open.which && open.approve.length === 1
+    ? open.approve[0]
+    : undefined;
+}
+
 export const approvalReference = (op: Operation) =>
   op.approval?.reference ??
   op.settledApprovalReference ??

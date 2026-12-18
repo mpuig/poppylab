@@ -41,7 +41,9 @@ import { useChat } from "./use-chat";
 
 export { extensionOf } from "./playground-state";
 
-export function usePlayground(options: { onConnected?: () => void } = {}) {
+export function usePlayground(
+  options: { onConnected?: () => void; localNative?: boolean | undefined } = {},
+) {
   const s = usePlaygroundStore();
   // Lifecycle effects reach hooks called later in this render.
   const lifecycle = useConversationLifecycle(s, {
@@ -52,7 +54,7 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
   const companyActions = useCompanies(s, lifecycle, account, options);
   const extras = useCompanyExtras(s, lifecycle, account);
   const { setLimit } = useStandingInstructions(s, lifecycle, account);
-  const chat = useChat(s, lifecycle, account);
+  const chat = useChat(s, lifecycle, account, options.localNative);
 
   return {
     conversation: s.conversation,
@@ -137,8 +139,14 @@ export function usePlayground(options: { onConnected?: () => void } = {}) {
     choose: chat.choose,
     directWith: chat.directWith,
     startingDirect: s.startingDirect,
-    setStartingDirect: s.setStartingDirect,
+    setStartingDirect: (origin: string | undefined) => {
+      if (origin) s.setNativeDisclosure(undefined);
+      s.setStartingDirect(origin);
+    },
     directAction: chat.directAction,
+    native: chat.native,
+    forgetMemory: chat.forgetMemory,
+    forgetMemoryStatus: s.forgetMemoryStatus,
     retryMessage: chat.retryMessage,
     removeMessage: chat.removeMessage,
     /** The standing instructions that apply now, by Company. */

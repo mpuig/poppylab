@@ -42,6 +42,14 @@ export const GRANTS = {
   },
 } as const;
 
+export type NativeDisclosure = {
+  id: string;
+  company: string;
+  operation: string;
+  url: string;
+  body: string;
+};
+
 /** A chat answer, with what it says of its Company and the conversation. */
 export type ChatReply = ChatAnswer &
   Parameters<typeof afterTurn>[1] & {
@@ -49,6 +57,7 @@ export type ChatReply = ChatAnswer &
     error?: string;
     operationState?: unknown;
     dispatchState?: unknown;
+    disclosure?: unknown;
     conversation?: boolean;
     connections?: unknown;
     former?: unknown;

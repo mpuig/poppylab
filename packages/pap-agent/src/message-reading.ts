@@ -351,6 +351,7 @@ export function questionOptions(
  * mapped back to what it stands for by `options` and `ids`.
  */
 export type ReadingInput = {
+  identify_target?: true;
   /**
    * The question of the agent's that is open, if any: its kind, and its
    * options, each by its id, what it means, and the proposal or Companies
@@ -548,6 +549,11 @@ export function readingQuestion(input: ReadingInput, message: string) {
       "companies: for a command other than forget, the ids of the companies it is about; otherwise [].",
       "address: for connect, a web address or host the user typed, copied exactly; otherwise null.",
       "mentions: the ids of the companies the message names, a misspelt name included; otherwise [].",
+      ...(input.identify_target
+        ? [
+            "Also include sole_target: the id only if the entire request is clearly addressed to exactly one named company. A mention alone is not a target. For exclusions, dependencies on another service, ambiguity, follow-ups, commands or local questions use null.",
+          ]
+        : []),
       "follows_on: true when the message only goes on from the agent's last answer, such as a short reply or a question about what was just said, with no new request of its own; otherwise false.",
       'outcome: {"about": "<id>", "kind": "asks" or "reports", "found": ...} when the message is about the outcome of one change on the list: whether it was made, went through or still waits, or what it did, in any state. kind asks, found null: the user asks the agent that, and nothing else. kind reports: the user tells what they found out about it at the company, found "done" or "not_done". Otherwise null: a new request, a question about an account, order, balance, payment or refund at the company, or more than one change. When the message only says which company waiting_request is for, read the outcome from waiting_request.',
       'only_acknowledges: "thanks" or "ok" when the message only thanks or acknowledges what was said, with nothing to answer or do; otherwise null.',
@@ -589,6 +595,10 @@ export const MESSAGE_KINDS = [
 
 /** What the User's message says, as the reading found it and the code kept it. */
 export type Reading = {
+  /** Optional routing evidence only; never permission to contact a Company. */
+  soleTarget?: string;
+  /** May suppress routing, never authorize a Company contact. */
+  localOnly?: true;
   /** The language it is written in, `other` for one of none of the four. */
   language: Language | "other" | null;
   /**
@@ -744,6 +754,41 @@ export function parseReading(
         }),
       ),
     ];
+  // Require explicit empty fields before normalization drops invalid values.
+  // Like the rest of the reading this sees parsed JSON, not duplicate keys.
+  if (
+    value.follows_on === false &&
+    value.language === reading.language &&
+    Object.keys(value).length === (input.identify_target ? 13 : 12) &&
+    Array.isArray(value.mentions) &&
+    Array.isArray(value.companies) &&
+    value.companies.length === 0 &&
+    [
+      value.command,
+      value.address,
+      value.answer,
+      value.outcome,
+      value.besides,
+      value.only_acknowledges,
+      value.because,
+    ].every((v) => v === null)
+  ) {
+    if (
+      input.identify_target &&
+      kind === "request" &&
+      value.mentions.length === 1 &&
+      value.sole_target === value.mentions[0] &&
+      reading.mentions.length === 1
+    )
+      reading.soleTarget = reading.mentions[0]!;
+    // Exactly the twelve fields requested by the ordinary reader.
+    if (
+      !input.identify_target &&
+      (kind === "note" || kind === "about_conversation") &&
+      value.mentions.length === 0
+    )
+      reading.localOnly = true;
+  }
   const words = typeof value.because === "string" ? value.because.trim() : null;
   // A command is the message's own; an outcome may be the waiting
   // request's, when the message only said which Company it was for.

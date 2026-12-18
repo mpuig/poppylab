@@ -16,50 +16,48 @@ export const rehearseChannelTurn: typeof import("./chat").chatTurn = async (
   return nativeChatTurn(input, caller);
 };
 
-/** A Voice fixture owns an isolated store. Never grant service capabilities
- * or stream provisional text. Keep the real external caller and Voice hint. */
+/** An isolated Voice fixture can bind an existing host selection for reads.
+ * No provisional text, preparation or decision capability. */
 export async function voiceRehearsal() {
   if (!process.env.VITEST) throw Error("Test fixture only");
   const { memoryBackend, storage } = await import("./runs");
-  const { runChat } = await import("./chat-engine");
-  const { captureNative } = await import("./native-admission");
-  const { nativeTurn } = await import("./native-turn");
+  const { runNative } = await import("./native-entry");
   const backend = memoryBackend();
-  const chatTurn: typeof import("./chat").chatTurn = (input, caller) => {
-    const buffered = {
-      conversation: input.conversation,
-      read: input.read,
-      voice: input.voice,
-      requireConversation: input.requireConversation === true,
-    };
-    return runChat(buffered, caller, () => {
-      const admit = captureNative(buffered);
-      return {
-        channel: "buffered-voice",
-        admit(request, held) {
-          if (
-            !held ||
-            storage() !== backend ||
-            held.run.connections.length ||
-            held.run.asking
-          )
-            return null;
-          const plan = admit(request, held);
-          if (plan?.kind !== "local" || plan.discovery || plan.navigation)
-            return null;
-          const unsupported = () => {
-            throw Error("Unexpected service capability");
-          };
-          return {
-            preserveQuestion: false,
-            execute: (turn) =>
-              nativeTurn(turn, plan, unsupported, undefined, unsupported),
-          };
+  function bind(
+    selection?: import("./native-workspace").NativeSelection,
+    review?: import("./approval-question").ProposalRef,
+  ): typeof import("./chat").chatTurn {
+    const card = review && Object.freeze({ ...review });
+    return (input, caller) =>
+      runNative(
+        {
+          conversation: input.conversation,
+          read: input.read,
+          voice: input.voice,
+          signal: input.signal,
+          requireConversation: input.requireConversation === true,
+          ...(selection ? { nativeRead: selection } : {}),
+          ...(card ? { nativeReview: card } : {}),
         },
-      };
-    });
-  };
-  return { storage: backend, chatTurn };
+        caller,
+        {
+          channel: "buffered-voice",
+          allows(plan, held) {
+            if (storage() !== backend) return false;
+            if (card)
+              return plan.kind === "review" && plan.target === selection;
+            if (held.run.asking && !selection) return false;
+            return selection
+              ? plan.kind === "read" && plan.target === selection
+              : !held.run.connections.length &&
+                  plan.kind === "local" &&
+                  !plan.discovery &&
+                  !plan.navigation;
+          },
+        },
+      );
+  }
+  return { storage: backend, chatTurn: bind(), bind };
 }
 
 /** Vitest-only browser rehearsal. Capture the host selection before awaiting

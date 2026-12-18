@@ -8,7 +8,6 @@ import { createRequestStoreForAPI } from "next/dist/server/async-storage/request
 import { createWorkStore } from "next/dist/server/async-storage/work-store";
 import {
   createIdentity,
-  openApiTools,
   parseApprovalHeader,
   ProtocolError,
   type ApiTool,
@@ -353,19 +352,11 @@ it.each(["approve", "decline"] as const)(
     expect(reads).toEqual(["Thursday"]);
     expect(posts).toEqual([]);
     const warmContacts = contactCount();
-    const tools = openApiTools(document, specUrl, {
-      allowProposals: true,
-      blockedPaths: [],
-      trace: () => {},
-      request: async () => {
-        throw Error("Schema only");
-      },
-    });
     const draftMessage = "Draft a change of delivery-1 to Saturday.";
     io.model.mockImplementationOnce(
       async (_provider, _messages, draftTools: Record<string, ApiTool>) => {
-        expect(Object.keys(draftTools)).toEqual(["draft_terms"]);
-        expect(await draftTools.draft_terms!.execute(args)).toEqual({
+        expect(Object.keys(draftTools)).toEqual(["draft_1"]);
+        expect(await draftTools.draft_1!.execute(args)).toEqual({
           staged: true,
           sent: false,
         });
@@ -373,11 +364,7 @@ it.each(["approve", "decline"] as const)(
       },
     );
     await chat(draftMessage, undefined, {
-      prepare: workspace.draft(
-        operation,
-        tools[operation]!.schema,
-        draftMessage,
-      ),
+      prepare: workspace.draftFromContract(draftMessage),
     });
     const card = workspace.disclosure!;
     expect(card).toMatchObject({
@@ -385,7 +372,7 @@ it.each(["approve", "decline"] as const)(
       operation,
       payload: JSON.stringify(args),
     });
-    const preview = await workspace.previewPost(card, specUrl, document);
+    const preview = await workspace.previewDraft(card);
     const wire = { url: postUrl, body: JSON.stringify(payload) };
     expect(preview.post).toEqual(wire);
     const share = "Share these exact details.";
@@ -423,11 +410,7 @@ it.each(["approve", "decline"] as const)(
     await chat(change, undefined, {
       prepare: workspace.draftRevision(oldRef, change),
     });
-    const next = await workspace.previewPost(
-      workspace.disclosure!,
-      specUrl,
-      document,
-    );
+    const next = await workspace.previewDraft(workspace.disclosure!);
     const revisedWire = {
       url: postUrl,
       body: JSON.stringify({ day: updated.day }),

@@ -114,6 +114,9 @@ it("exposes only a safe per-Company hint for live consent, not generic busy work
   expect(serialized).not.toContain("private state");
   expect(serialized).not.toContain("private verifier");
   expect(connections[1]).toMatchObject({ authPending: true });
+  // Turn replies do not inherit the current chat lease as pending consent.
+  expect(turnState(conn, run).authPending).toBe(true);
+  expect(turnState(other, run).authPending).toBeUndefined();
   expect(connections[1]).not.toHaveProperty("signInExpiresAt");
 
   run.expires = now - 1;

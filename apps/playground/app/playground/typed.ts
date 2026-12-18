@@ -30,7 +30,10 @@ export function openQuestion(messages: readonly Message[] | undefined) {
 export function decisionRef(
   answer: Choice["answer"] | undefined,
 ): ProposalRef | undefined {
-  const ref = answer?.approve ?? answer?.decline;
+  return proposalRef(answer?.approve ?? answer?.decline);
+}
+
+export function proposalRef(ref: unknown): ProposalRef | undefined {
   if (!ref || typeof ref !== "object") return;
   const { company, proposal, revision } = ref as Partial<ProposalRef>;
   if (

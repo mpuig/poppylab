@@ -20,6 +20,7 @@ import { ApprovalDeadlineExceeded } from "./approval-deadline";
 import { approveInConversation } from "./conversations";
 import { defaultGrantStamp, matchesDefaultGrant } from "./default-grant";
 import { allowedLocalOrigins } from "./deployment";
+import { localNativeTransportOrigin } from "./local-native-transport";
 import { validateHttpApprovalResult } from "./operation-validation";
 import { activeAgentRuntime } from "./runtime-snapshot";
 import type { Connection, Operation } from "./run-types";
@@ -61,32 +62,57 @@ export function resetRetryStoreForTest() {
   delete globalState.papRetry;
 }
 
+function assertLocalNativeDestination(url: string): string | undefined {
+  const origin = localNativeTransportOrigin();
+  if (origin === undefined) return;
+  const target = new URL(url);
+  if (
+    target.origin !== origin ||
+    target.protocol !== "http:" ||
+    target.username ||
+    target.password
+  )
+    throw new Error("Request outside the Local Native transport origin");
+  return origin;
+}
+
 /** Shared outgoing protocol request wrapper: ensures Retry-After persistence first. */
-export function outgoingProtocolRequest(
+export async function outgoingProtocolRequest(
   url: string,
   init: Parameters<typeof protocolRequest>[1] = {},
   dpop?: Parameters<typeof protocolRequest>[3],
   options?: Parameters<typeof protocolRequest>[4],
 ) {
+  const origin = assertLocalNativeDestination(url);
   ensureRetryStore();
-  return protocolRequest(url, init, [...allowedLocalOrigins()], dpop, options);
+  return protocolRequest(
+    url,
+    init,
+    origin === undefined ? [...allowedLocalOrigins()] : [origin],
+    dpop,
+    options,
+  );
 }
 
 /** Shared outgoing discovery wrapper: ensures Retry-After persistence first. */
-export function outgoingDiscoverCompany(
+export async function outgoingDiscoverCompany(
   url: string,
   options: Parameters<typeof discoverCompany>[1] = {},
 ) {
+  const origin = assertLocalNativeDestination(url);
   ensureRetryStore();
-  return discoverCompany(url, {
-    allowedPrivateOrigins: [...allowedLocalOrigins()],
-    ...options,
-  });
-}
-
-function privateOrigins(): string[] {
-  ensureRetryStore();
-  return [...allowedLocalOrigins()];
+  return discoverCompany(
+    url,
+    origin === undefined
+      ? { allowedPrivateOrigins: [...allowedLocalOrigins()], ...options }
+      : {
+          requiredOrigin: origin,
+          allowedPrivateOrigins: [origin],
+          ...(options.timeoutMs === undefined
+            ? {}
+            : { timeoutMs: options.timeoutMs }),
+        },
+  );
 }
 
 /** The headers a DPoP nonce retry signs again: the Session JWT and its operator signature. */
@@ -140,7 +166,7 @@ async function serviceResource(connection: Connection, service: string) {
   let resource: string | undefined;
   let ttl = 3600000;
   try {
-    const value = (await protocolRequest(metadata, {}, privateOrigins())) as {
+    const value = (await outgoingProtocolRequest(metadata)) as {
       resource?: unknown;
     };
     if (typeof value?.resource === "string" && sameUrl(value.resource, service))
@@ -259,11 +285,12 @@ export async function probeSession(
   token: { value: string; type: "DPoP" | "Bearer"; key?: JWK | undefined },
 ): Promise<"accepted" | "session_ended" | "unknown"> {
   try {
+    assertLocalNativeDestination(connection.url);
+    assertLocalNativeDestination(url);
     const headers = await sessionHeaders(connection, url, "GET", token);
-    await protocolRequest(
+    await outgoingProtocolRequest(
       url,
       { method: "GET", headers },
-      privateOrigins(),
       token.type === "DPoP"
         ? {
             key: token.key!,
@@ -298,6 +325,8 @@ export async function papRequest(
   body?: unknown,
   options: {
     signedOut?: boolean;
+    /** Interrupt only the final GET, never grant renewal or a mutation. */
+    readSignal?: AbortSignal;
     approval?: Approval;
     beforeSend?: () => void;
     /** A success without a body (202 or 204) resolves to null. */
@@ -315,8 +344,14 @@ export async function papRequest(
     binary?: FdxRequestOptions | EspiRequestOptions;
   } = {},
 ) {
+  assertLocalNativeDestination(connection.url);
+  assertLocalNativeDestination(url);
   const run = scopeLossOwner(connection);
-  const signal = run && scopeLossSignal(run);
+  const scope = run && scopeLossSignal(run);
+  const read =
+    method === "GET" && !options.approval ? options.readSignal : undefined;
+  const signal =
+    scope && read ? AbortSignal.any([scope, read]) : (scope ?? read);
   signal?.throwIfAborted();
   if (connection.accountToken && !options.signedOut)
     await renewIfNeeded(connection);
@@ -334,6 +369,7 @@ export async function papRequest(
   const resource = service
     ? await serviceResource(connection, service)
     : undefined;
+  read?.throwIfAborted();
   if (
     token &&
     resource &&
@@ -352,6 +388,7 @@ export async function papRequest(
       }
     : options.beforeSend;
   const send = async () => {
+    read?.throwIfAborted();
     const headers = {
       ...(await sessionHeaders(connection, url, method, token)),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -361,14 +398,14 @@ export async function papRequest(
         : {}),
     };
     signal?.throwIfAborted();
-    return protocolRequest(
+    return outgoingProtocolRequest(
       url,
       {
         method,
         headers,
+        ...(read && signal ? { signal } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      privateOrigins(),
       token?.type === "DPoP"
         ? {
             key: token.key!,
@@ -407,6 +444,7 @@ export async function papRequest(
         error.status === 400 &&
         error.code === "session_ended"
       ) {
+        read?.throwIfAborted();
         newSession(connection);
         return await send();
       }
@@ -418,13 +456,12 @@ export async function papRequest(
       error.status === 400 &&
       error.code === "version_unsupported"
     ) {
+      read?.throwIfAborted();
       // §3.4: fetch poppy.json again, without a cached copy, and choose
       // again. Another version: a new Session and the request once more.
       // The same one: stop sending it.
       const before = connection.company!.profile.version;
-      const fresh = await discoverCompany(connection.url, {
-        allowedPrivateOrigins: privateOrigins(),
-      });
+      const fresh = await outgoingDiscoverCompany(connection.url);
       if (fresh.profile.version !== before) {
         connection.company = fresh;
         newSession(connection);
@@ -449,10 +486,12 @@ async function tokenRequest(
   params: Record<string, string>,
   dpop?: JWK,
 ) {
+  assertLocalNativeDestination(connection.url);
   const config = accountConfiguration(connection);
+  const endpoint = config.token_endpoint;
+  assertLocalNativeDestination(endpoint);
   const keys = await identity();
   const client = clientFor(connection);
-  const endpoint = config.token_endpoint;
   const body = new URLSearchParams({
     ...params,
     client_id: client,
@@ -465,7 +504,7 @@ async function tokenRequest(
       config.issuer,
     ),
   });
-  const response = (await protocolRequest(
+  const response = (await outgoingProtocolRequest(
     endpoint,
     {
       method: "POST",
@@ -475,7 +514,6 @@ async function tokenRequest(
       },
       body: body.toString(),
     },
-    privateOrigins(),
     dpop
       ? {
           key: dpop,
@@ -496,11 +534,13 @@ export async function pushAuthorizationRequest(
   params: Record<string, string>,
   dpop?: JWK,
 ) {
+  assertLocalNativeDestination(connection.url);
   const config = accountConfiguration(connection);
   const endpoint = config.pushed_authorization_request_endpoint!;
+  assertLocalNativeDestination(endpoint);
   const keys = await identity();
   const client = clientFor(connection);
-  const result = (await protocolRequest(
+  const result = (await outgoingProtocolRequest(
     endpoint,
     {
       method: "POST",
@@ -520,7 +560,6 @@ export async function pushAuthorizationRequest(
         ),
       }).toString(),
     },
-    privateOrigins(),
     dpop
       ? {
           key: dpop,
@@ -556,18 +595,24 @@ async function renewIfNeeded(connection: Connection) {
  * refresh_token grant (§4.4) within the current scopes. A refresh that
  * omits refresh_token keeps the existing one. No Session is involved.
  */
-export function renewAccount(connection: Connection): Promise<void> {
-  const existing = renewing.get(connection);
+export async function renewAccount(connection: Connection): Promise<void> {
+  const origin = assertLocalNativeDestination(connection.url);
+  let exchanges = renewing.get(connection);
+  if (!exchanges) renewing.set(connection, (exchanges = new Map()));
+  const existing = exchanges.get(origin);
   if (existing) return existing;
   const pending = refreshAccount(connection).finally(() =>
-    renewing.delete(connection),
+    exchanges.delete(origin),
   );
-  renewing.set(connection, pending);
+  exchanges.set(origin, pending);
   return pending;
 }
 
-// Tools from the same inference step can reach an expired token in parallel.
-const renewing = new WeakMap<Connection, Promise<void>>();
+// Parallel refreshes may share an exchange only under the same transport policy.
+const renewing = new WeakMap<
+  Connection,
+  Map<string | undefined, Promise<void>>
+>();
 
 async function refreshAccount(connection: Connection) {
   if (!connection.accountToken || !connection.scopes) {
@@ -788,10 +833,12 @@ export async function revokeRefreshToken(
   connection: Connection,
   token: string,
 ) {
+  assertLocalNativeDestination(connection.url);
   const config = accountConfiguration(connection);
+  assertLocalNativeDestination(config.revocation_endpoint);
   const client = clientFor(connection);
   const keys = await identity();
-  await protocolRequest(
+  await outgoingProtocolRequest(
     config.revocation_endpoint,
     {
       method: "POST",
@@ -810,7 +857,6 @@ export async function revokeRefreshToken(
         ),
       }).toString(),
     },
-    privateOrigins(),
     undefined,
     { acceptEmpty: true },
   );

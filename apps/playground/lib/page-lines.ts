@@ -1568,6 +1568,16 @@ export const PAGE_LINES = {
     fr: (p) =>
       `Une conversation fonctionne avec ${p.most} entreprises au plus. Retirez-en une pour en connecter une autre.`,
   }),
+  disclosureUnconfirmed: line({
+    en: () =>
+      "The reply was lost. Check for a pending proposal before sharing again. Nothing was approved by this message.",
+    es: () =>
+      "Se perdió la respuesta. Antes de volver a compartir los datos, comprueba si hay una propuesta pendiente. Este mensaje no aprobó nada.",
+    ca: () =>
+      "S’ha perdut la resposta. Abans de tornar a compartir les dades, comprova si hi ha una proposta pendent. Aquest missatge no ha aprovat res.",
+    fr: () =>
+      "La réponse a été perdue. Vérifiez si une proposition est en attente avant de partager à nouveau les données. Ce message n’a rien approuvé.",
+  }),
   chatFailedRetry: line({
     en: () => "Chat failed. Please try again.",
     es: () => "El chat falló. Inténtalo de nuevo.",

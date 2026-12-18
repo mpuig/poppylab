@@ -15,7 +15,10 @@ import { hasNeed } from "./account-needs";
 import { clientFor } from "./agent-keys";
 import type { Connection } from "./run-types";
 import { declaredExtensions } from "./session";
-import type { OfflineDispatch, SignedRehearsal } from "./native-service-read";
+import type {
+  OfflineDispatch,
+  SignedRehearsal,
+} from "./native-service-read-fixture";
 
 /** Internal fixture evidence only. Neither a Connection nor discovery, service
  * metadata, or model output can attest to what an issuer bound to a token. */

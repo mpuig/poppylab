@@ -63,6 +63,59 @@ const reading = (fields: Partial<Reading> = {}) => ({
 });
 
 describe("the Company a turn is for", () => {
+  it("skips a second model only for an agreed, unambiguous local startup offer", async () => {
+    const catalog = checkedCatalog(
+      [
+        { url: food, name: "Lantern Noodle Bar" },
+        { url: bank, name: "Harborline Bank" },
+      ],
+      false,
+    );
+    let calls = 0;
+    const ask: AskModel = async () => {
+      calls++;
+      return "unsure";
+    };
+    const route = (
+      message: string,
+      soleTarget: string | undefined,
+      local = true,
+      run = conversation(),
+    ) =>
+      turnConnection(run, message, undefined, {
+        catalog,
+        ask,
+        ...(local ? { addressedStartup: true } : {}),
+        ...reading({
+          kind: "request",
+          mentions: [food],
+          ...(soleTarget ? { soleTarget } : {}),
+        }),
+      });
+    const message = "Ask Lantern Noodle Bar for its menu";
+    expect(await route(message, food)).toMatchObject({
+      offer: { url: food },
+      why: "name",
+    });
+    expect(calls).toBe(0);
+    await route(message, undefined);
+    await route(message, bank);
+    await route(message, food, false);
+    await route("Ask Lantern for its menu", food);
+    await route(message + " and Harborline Bank", food);
+    expect(calls).toBe(5);
+    const live = conversation(food);
+    const connectedRoute = await route(message, food, true, live);
+    expect(connectedRoute).toEqual({ connection: live.connections[0] });
+    expect(calls).toBe(5);
+    await route(message, undefined, true, live);
+    await route(message, bank, true, live);
+    await route(message, food, false, live);
+    await route("Ask Lantern for its menu", food, true, live);
+    await route(message + " and Harborline Bank", food, true, live);
+    await route(message, food, true, conversation(bank));
+    expect(calls).toBe(11);
+  });
   it.each([false, true])(
     "does not pick a lossy full-name match, even after abstention (reverse: %s)",
     async (reverse) => {

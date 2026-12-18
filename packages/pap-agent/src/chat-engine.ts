@@ -29,7 +29,7 @@ import { chooseCompany, typedCommands } from "./chat-companies";
 import { outcomeTurn } from "./chat-outcomes";
 import { modelReply, type Read } from "./chat-company-model";
 import { ChatCapacity } from "./chat-capacity";
-import { modelUseFor } from "./chat-model-policy";
+import { modelUseFor, taskNavigationIdle } from "./chat-model-policy";
 import { demoGuided, demoKey, demoReply } from "./chat-demo";
 import { demoExampleAt } from "./demo-examples";
 import { askAfterLostAccess, failedTurn } from "./chat-failure";
@@ -125,10 +125,23 @@ import {
 const capacity = new ChatCapacity();
 
 /** Internal only. The engine still owns local admission, lease and final save. */
-type ChannelAdmission = {
-  channel: "local" | "buffered-voice";
-  admit: LocalAdmission;
-};
+type ChannelAdmission =
+  | {
+      channel: "local" | "buffered-voice";
+      admit: LocalAdmission;
+    }
+  | {
+      channel: "startup";
+      choose(
+        request: Parameters<LocalAdmission>[0],
+        catalog: HeldTurn["catalog"],
+        run?: Run,
+      ):
+        | NonNullable<ReturnType<LocalAdmission>>
+        | "addressed"
+        | "signed-out"
+        | undefined;
+    };
 export type LocalAdmission = (
   request: import("./chat-body").ChatRequest,
   held: Held | undefined,
@@ -174,6 +187,8 @@ export type ChatInput = {
   requireConversation?: boolean;
   /** Where the model's answer goes as it is written, for a client that streams it. */
   stream?: TurnStream | undefined;
+  /** Transport interruption is not cancellation of an account operation. */
+  signal?: AbortSignal | undefined;
   /** Live spoken voice client: ask the model for concise conversational prose. */
   voice?: boolean | undefined;
 };
@@ -455,12 +470,24 @@ async function executeTurn(
           caller.account?.via === "bearer" &&
           !caller.localDev &&
           input.requireConversation === true;
-    const strategy = binding?.admit(
-      request,
-      eligible && !publicMode() && named && !fresh && !input.stream
-        ? held
-        : undefined,
-    );
+    // Choose before starting any interpretation. An addressed turn may
+    // still need the ordinary connect workflow; never retry a chosen turn.
+    const admission =
+      binding?.channel === "startup"
+        ? caller.localDev &&
+          !input.voice &&
+          !publicMode() &&
+          ((!held && named === undefined) ||
+            (held && !fresh && taskNavigationIdle(held.run)))
+          ? binding.choose(request, catalog, held?.run)
+          : undefined
+        : binding?.admit(
+            request,
+            eligible && !publicMode() && named && !fresh && !input.stream
+              ? held
+              : undefined,
+          );
+    const strategy = typeof admission === "string" ? undefined : admission;
     if (strategy === null)
       return refuse({
         code: "unsupported_native_turn",
@@ -497,6 +524,26 @@ async function executeTurn(
     // connected already is answered so. A button that makes room for one
     // connects the catalog's, or the address the User typed themselves, which
     // Iris asked about and keeps (`Run.removing`).
+    // A connect-only button in a stale tab must never accept a newer
+    // question that would forward a request to the same Company.
+    if (pressed && "connect" in pressed) {
+      const open = held && !fresh ? held.run.asking : undefined;
+      const offer = open && "connect" in open ? open.connect : undefined;
+      if (
+        (pressed.offerId ||
+          (offer?.offerId &&
+            originOf({ url: pressed.connect }) === offer.company)) &&
+        (!offer ||
+          offer.asked !== "" ||
+          offer.company !== pressed.connect ||
+          offer.offerId !== pressed.offerId)
+      )
+        return refuse({
+          code: "invalid_answer",
+          error:
+            "This connection offer is no longer current. Reload the conversation before deciding.",
+        });
+    }
     const toConnect =
       pressed && "connect" in pressed
         ? pressed.connect
@@ -587,36 +634,35 @@ async function executeTurn(
     const open = run.asking;
     if (!strategy?.preserveQuestion) delete run.asking;
     scope.before = before(run);
-    const modelUse = modelUseFor(request, run, open);
     let provider = request.provider;
     let modelConfig: HeldTurn["modelConfig"] = request.modelConfig;
     let freeRefused = false;
-    if (provider === "free" && modelUse === "scripted-example")
-      provider = "demo";
     // Admission follows the cheap pre-flight guards and never charges an action-only turn.
-    if (
-      provider === "free" &&
-      (modelUse === "model" || modelUse === "decision-continuation")
-    ) {
-      const admitted = await admitFreeTurn(
-        caller,
-        visitor,
-        request.turnstile,
-        Date.now(),
-        languageOf(run),
-        // A turn that summarizes first makes two calls of the model.
-        wouldSummarize(run, message),
-      );
-      if ("notice" in admitted) {
+    if (provider === "free") {
+      const modelUse = modelUseFor(request, run, open);
+      if (modelUse === "scripted-example") {
         provider = "demo";
-        // A decision's button needs no model: it is made all the same, and
-        // only the message that waited for it goes unasked, said so after
-        // the decision (`notAskedFree`). Any other turn says why first.
-        if (modelUse === "decision-continuation") freeRefused = true;
-        else scope.did.before = admitted.notice;
-      } else {
-        free = admitted;
-        modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
+      } else if (modelUse === "model" || modelUse === "decision-continuation") {
+        const admitted = await admitFreeTurn(
+          caller,
+          visitor,
+          request.turnstile,
+          Date.now(),
+          languageOf(run),
+          // A turn that summarizes first makes two calls of the model.
+          wouldSummarize(run, message),
+        );
+        if ("notice" in admitted) {
+          provider = "demo";
+          // A decision's button needs no model: it is made all the same, and
+          // only the message that waited for it goes unasked, said so after
+          // the decision (`notAskedFree`). Any other turn says why first.
+          if (modelUse === "decision-continuation") freeRefused = true;
+          else scope.did.before = admitted.notice;
+        } else {
+          free = admitted;
+          modelConfig = { ...modelConfig, workersAi: admitted.workersAi };
+        }
       }
     }
     // The User's typed words, read once by the selected model, past the
@@ -642,6 +688,7 @@ async function executeTurn(
           { provider, modelConfig },
           // Only a page that shows several Companies can show another.
           body.companies === true,
+          admission === "addressed",
         )
       : undefined;
     const turn: HeldTurn = {
@@ -657,12 +704,18 @@ async function executeTurn(
       // The User's own words, typed: never a button's label.
       ...(pressed || direct ? {} : { written: request.written }),
       ...(reading ? { outcomesListed: reading.listed } : {}),
+      ...(typeof admission === "string" ? { localReading: admission } : {}),
       open,
       asked: message,
       typed: undefined,
       also: [],
-      stream: input.stream,
+      stream: strategy ? undefined : input.stream,
       voice: input.voice,
+      ...((binding?.channel === "buffered-voice" ||
+        binding?.channel === "local") &&
+      input.signal
+        ? { modelSignal: input.signal }
+        : {}),
       ...(freeRefused ? { freeRefused: true as const } : {}),
     };
     heldTurn = turn;
@@ -681,6 +734,7 @@ async function executeTurn(
     // Keep lease, failure handling and save in this envelope. Native has
     // no ordinary reader, question handler, router or action workflow.
     if (strategy) {
+      turn.modelSignal?.throwIfAborted();
       input.stream?.language?.(languageOf(run), undefined, localeOf(run));
       return await strategy.execute(turn);
     }
@@ -843,8 +897,9 @@ async function executeTurn(
     // (`offerAlone`), else as those words' choice, never a second
     // question after them.
     const asksFirst =
-      !!use.question ||
-      asksAfter(turn, scope.before!, [{ connection }], withdraw);
+      !!use.offer &&
+      (!!use.question ||
+        asksAfter(turn, scope.before!, [{ connection }], withdraw));
     const replaced =
       !!use.offer &&
       !asksFirst &&
@@ -966,6 +1021,17 @@ async function executeTurn(
   } catch (error) {
     if (scope.run && scopeLossSignal(scope.run).aborted)
       return (started.scopeFailure = scopeFailure());
+    if (heldTurn?.modelSignal?.aborted && error === heldTurn.modelSignal.reason)
+      return json(
+        {
+          code: "turn_interrupted",
+          error:
+            binding?.channel === "buffered-voice"
+              ? "The voice turn was interrupted."
+              : "The turn was interrupted.",
+        },
+        { status: 409 },
+      );
     if (error instanceof RunNotSaved) started.unsaved = notSaved(error);
     // "Try again", typed next, asks the same request again.
     if (scope.run && scope.retry && scope.retry !== "fresh_only") {
@@ -1115,6 +1181,7 @@ function readTyped(
   model: Pick<HeldTurn, "provider" | "modelConfig">,
   /** The catalog's other Companies are listed, to connect. */
   offered: boolean,
+  addressedStartup: boolean,
 ) {
   const { input, ids, options, companies } = readingInput(
     run,
@@ -1123,6 +1190,7 @@ function readTyped(
     Date.now(),
     offered,
   );
+  if (addressedStartup) input.identify_target = true;
   // A late reading's language is waited for only while the conversation
   // has none of its own: once it has one, a reading that doesn't come in
   // its time leaves it as it is, and the turn waits no longer than that.

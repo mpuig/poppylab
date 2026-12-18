@@ -1,10 +1,17 @@
+import { runNative } from "./native-entry";
+import type { NativeInput } from "./native-admission";
+import type { Caller } from "./web";
 import { apiContract, blockedApiPaths } from "./openapi-runtime";
 import { openApiTools, type ApiTool } from "@poppy-lab/pap-client";
 import { turnAddressed, type HeldTurn } from "./chat-turn";
 import { routingNames } from "./company-names";
 import { connectionAt, originOf } from "./connections";
 import { currentServiceReadChoice, type NativePlan } from "./native-admission";
-import { discoveryToolSchema, nativeReadDiscovery } from "./native-discovery";
+import {
+  discoveryToolSchema,
+  nativeReadDiscovery,
+  nativePairDiscovery,
+} from "./native-discovery";
 import {
   nativeDefaultResource,
   signedReadApi,
@@ -14,6 +21,7 @@ import { scopeLossSignal } from "./scope-loss";
 import {
   observation,
   rememberEvidence,
+  rememberPair,
   safeStructuredOutput,
 } from "./native-evidence";
 import {
@@ -24,7 +32,7 @@ import {
 import { grounding } from "./native-grounding";
 import { watchNativeReadReset, type Held } from "./runs";
 import { boundHistory } from "./session-memory";
-import { recordOwnTold } from "./transcript";
+import { recordOwnTurn, recordOwnTold } from "./transcript";
 
 // Local fixtures only. No default dispatcher, network fallback or public flag.
 // The signed rehearsal replaces the response map, never the inspected spec.
@@ -64,6 +72,26 @@ export type SyntheticReads = ReadonlyMap<
   string,
   { json: string; account?: string }
 > & { readonly signed?: SignedRehearsal };
+export function rehearseRead(
+  input: NativeInput,
+  caller: Caller,
+  fixtures?: SyntheticReads,
+) {
+  if (!process.env.VITEST) throw Error("Test fixture only");
+  return runNative(input, caller, {
+    channel: "local",
+    ...(fixtures
+      ? {
+          rehearsal: {
+            signed: !!fixtures.signed,
+            frame: (turn, held, plan) =>
+              serviceReadFrame(turn, held, plan, fixtures),
+          },
+        }
+      : {}),
+  });
+}
+
 type Plan = Extract<NativePlan, { kind: "serviceRead" }>;
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -138,8 +166,8 @@ export function serviceReadFrame(
       reset.signal,
       AbortSignal.timeout(120_000),
     ]);
-  let validateGrant: (() => void) | undefined;
-  const frame = nativeReadDiscovery(
+  const checks: (() => void)[] = [];
+  const frame = (plan.pair ? nativePairDiscovery : nativeReadDiscovery)(
     held,
     new Map(
       [...plan.choices].map(([origin, { aside }]) => [origin, aside.operation]),
@@ -153,28 +181,32 @@ export function serviceReadFrame(
     choices.every((choice) =>
       currentServiceReadChoice(choice, held, turn.asked),
     );
-  let proposed: string | undefined;
+  let proposed: string[] | undefined;
   let phase: "open" | "sealed" | "spent" = "open";
   const read: ApiTool = {
-    description:
-      "Stage one authorized read using a listed ref. No arguments other than ref. Execution is deferred until after the model returns.",
-    schema: discoveryToolSchema({ ref: { type: "string" } }),
+    description: plan.pair
+      ? "Stage both authorized reads together using the two listed refs, only if both were requested. Execution is deferred until after the model returns."
+      : "Stage one authorized read using a listed ref. No arguments other than ref. Execution is deferred until after the model returns.",
+    schema: plan.pair
+      ? discoveryToolSchema({
+          refs: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 2,
+            maxItems: 2,
+          },
+        })
+      : discoveryToolSchema({ ref: { type: "string" } }),
     execute: async (input) => {
       if (phase !== "open") return { staged: false };
       // A second attempt before sealing invalidates the first claim. Once
       // sealed, late SDK callbacks cannot change what the host will resolve.
-      proposed = frame.claim(input);
+      const claim = frame.claim(input);
+      proposed = typeof claim === "string" ? [claim] : claim;
       return { staged: !!proposed };
     },
   };
-  async function resolve() {
-    const origin = proposed;
-    if (
-      !origin ||
-      names.conflict ||
-      names.matches.some((c) => originOf(c) !== origin)
-    )
-      return;
+  async function prepare(origin: string) {
     const choice = plan.choices.get(origin);
     const at = connectionAt(run, origin);
     const apis = at?.company?.document.apis;
@@ -202,7 +234,7 @@ export function serviceReadFrame(
     const { operation, contract } = choice.aside;
     const sourceRef =
       projection && (await projectionRef(at, operation, contract, projection));
-    if (projection && !sourceRef) return;
+    if ((projection || plan.pair) && !sourceRef) return;
     if (!current()) return;
     const source = fixtures.get(api.url);
     if (
@@ -247,11 +279,16 @@ export function serviceReadFrame(
             signal,
             current: eligible,
             retainCheck: (check) => {
-              validateGrant = check;
+              checks.push(check);
             },
             dispatch: async (endpoint, init, beforeSend) => {
-              if (!eligible() || !(await frame.checkpoint()) || !eligible())
+              if (
+                !eligible() ||
+                !(await frame.checkpoint(origin)) ||
+                !eligible()
+              )
                 return;
+              for (const check of checks) check();
               // Even an uncooperative fixture cannot keep the frame open after
               // cancellation. The grant retires the hook when this race ends.
               let stop!: () => void;
@@ -262,7 +299,11 @@ export function serviceReadFrame(
               try {
                 return await Promise.race([
                   promise,
-                  signed.dispatch(endpoint, init, beforeSend),
+                  signed.dispatch(endpoint, init, () => {
+                    // A prior grant can lapse while this dispatch waits.
+                    for (const check of checks) check();
+                    beforeSend();
+                  }),
                 ]);
               } finally {
                 signal.removeEventListener("abort", stop);
@@ -287,32 +328,41 @@ export function serviceReadFrame(
     const tool = tools[operation];
     if (!tool?.readOnly || Object.keys(tool.schema.properties ?? {}).length)
       return;
-    const output: unknown = await tool.execute({});
-    if (!current()) return;
-    const fact = observation(operation, output);
-    if (!fact?.measure) return;
-    if (
-      expected &&
-      (fact.measure.kind !== "unit" ||
-        fact.measure.field !== expected.field ||
-        fact.measure.unit !== expected.unit)
-    )
-      return;
-    const results = [{ tool: operation, output }];
-    const text = grounding(run, turn.asked).render(String(fact.values[0]), [], {
-      origin,
-      results,
-    });
-    if (
-      !text.includes(
-        `${fact.measure.field}: ${fact.values[0]} ${fact.measure.unit}`,
+    return async () => {
+      const output: unknown = await tool.execute({});
+      if (!current()) return;
+      const fact = observation(operation, output);
+      if (!fact?.measure) return;
+      if (
+        expected &&
+        (fact.measure.kind !== "unit" ||
+          fact.measure.field !== expected.field ||
+          fact.measure.unit !== expected.unit)
       )
-    )
-      return;
-    return { text, at, results, sourceRef };
+        return;
+      const results = [{ tool: operation, output }];
+      const text = grounding(run, turn.asked).render(
+        String(fact.values[0]),
+        [],
+        {
+          origin,
+          results,
+        },
+      );
+      if (
+        !text.includes(
+          `${fact.measure.field}: ${fact.values[0]} ${fact.measure.unit}`,
+        )
+      )
+        return;
+      return { text, at, results, sourceRef, fact };
+    };
   }
   return {
-    metadata: { list_services: frame.list, read_service: read },
+    metadata: {
+      list_services: frame.list,
+      [plan.pair ? "read_services" : "read_service"]: read,
+    },
     close() {
       if (phase === "open") phase = "sealed";
       frame.close();
@@ -324,19 +374,44 @@ export function serviceReadFrame(
         signed && run.visitor
           ? watchNativeReadReset(run.visitor, reset)
           : undefined;
-      let result;
+      const completed = [];
       try {
-        result = await resolve();
-        if (!result || !current()) return;
-        if (signed) {
-          if (!validateGrant) return;
-          validateGrant();
+        const origins = proposed;
+        if (
+          !origins ||
+          names.conflict ||
+          names.matches.some((c) => !origins.includes(originOf(c)))
+        )
+          return;
+        const pending = [];
+        for (const origin of origins) {
+          const execute = await prepare(origin);
+          if (!execute) return;
+          pending.push(execute);
+        }
+        for (const execute of pending) {
+          if (!current()) return;
+          const result = await execute();
+          if (!result || !current()) return;
+          completed.push(result);
+          if (signed && checks.length !== completed.length) return;
+          for (const check of checks) check();
         }
       } catch {
         return;
       } finally {
         unwatch?.();
       }
+      if (plan.pair) {
+        const text = completed.map((r) => r.text).join("\n");
+        recordOwnTurn(run, undefined, turn.asked, text, {
+          turn: completed.map((r) => r.at),
+        });
+        rememberPair(run, completed);
+        boundHistory(run);
+        return text;
+      }
+      const result = completed[0]!;
       const { text, at, results } = result;
       recordOwnTold(run, at, [originOf(at)], turn.asked, text);
       rememberEvidence(run, at, results, result.sourceRef);

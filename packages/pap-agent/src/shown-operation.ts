@@ -7,9 +7,13 @@
  * it. Each field is picked by name, so one added to `Operation` later
  * stays on the server until it is added here.
  */
+import { createHash } from "node:crypto";
 import type { ReviewOperation } from "./operation-presentation";
+import { localNativeOrigin } from "./local-native-transport";
 import { originOf } from "./connections";
+import { answeredCard, noPendingReadWork } from "./read-continuity";
 import {
+  soleApproval,
   formerApproval,
   needsReconciliation,
   operationDisclosure,
@@ -39,6 +43,8 @@ export type ShownOperation = Pick<
 > & {
   /** When the approval was sent, in seconds: the card's "Approved at". */
   approval?: { approved_at: number };
+  reviewTag?: string;
+  answeredPrompt?: true;
 };
 
 export function shownOperation(op: Operation): ShownOperation {
@@ -119,18 +125,58 @@ export function shownOperationStatus(
   };
 }
 
+/** Optimistic read precondition, not an approval reference or authority. */
+export function reviewTag(
+  company: string,
+  op: Pick<Operation, "operation_id" | "revision">,
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([company, op.operation_id, op.revision]))
+    .digest("base64url");
+}
+
+// A routing hint only. Never infer a completed question from hidden buttons.
+export function shownDecision(op: Operation, run: Run | undefined) {
+  const shown = shownOperation(op);
+  if (
+    run &&
+    !run.archived &&
+    run.connections.length === 1 &&
+    run.asking &&
+    localNativeOrigin(originOf(run.connections[0]!)) &&
+    answeredCard(run) === op &&
+    noPendingReadWork(run, true)
+  )
+    shown.answeredPrompt = true;
+  return shown;
+}
+
 export function shownOperations(
   connection: Pick<Connection, "url" | "operations"> | undefined,
-  run: Pick<Run, "former"> | undefined,
+  run: Run | undefined,
 ): ShownOperation[] {
-  return Object.values(connection?.operations ?? {}).flatMap((op) =>
-    operationDisclosure(op) === "hidden" ||
-    (run &&
-      connection &&
-      formerApproval(run, originOf(connection), op.operation_id))
-      ? []
-      : [shownOperation(op)],
-  );
+  if (!connection) return [];
+  const origin = originOf(connection);
+  const ref = soleApproval(run?.asking);
+  return Object.values(connection.operations ?? {}).flatMap((op) => {
+    if (
+      operationDisclosure(op) === "hidden" ||
+      (run && formerApproval(run, origin, op.operation_id))
+    )
+      return [];
+    const shown = shownDecision(op, run);
+    if (
+      shown.tapOnly &&
+      shown.requiresHumanApproval &&
+      shown.state === "proposed" &&
+      ref?.company === origin &&
+      ref.proposal === op.operation_id &&
+      ref.revision === op.revision &&
+      localNativeOrigin(origin)
+    )
+      shown.reviewTag = reviewTag(origin, op);
+    return [shown];
+  });
 }
 
 /** Also limits former records written before removal stripped account data. */

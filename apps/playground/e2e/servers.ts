@@ -30,8 +30,11 @@ export const PLAYGROUND = `http://localhost:${3000 + OFFSET}`;
 const MODEL_PORT = 3900 + OFFSET;
 /** The Companies the scenario uses, by app folder, with their local host. */
 export const COMPANIES = {
-  fernwick: `http://fernwick.localhost:${4500 + OFFSET}`,
+  juniper: `http://juniper.localhost:${4100 + OFFSET}`,
   lantern: `http://noodles.localhost:${4200 + OFFSET}`,
+  harborline: `http://harbor.localhost:${4300 + OFFSET}`,
+  northwind: `http://northwind.localhost:${4400 + OFFSET}`,
+  fernwick: `http://fernwick.localhost:${4500 + OFFSET}`,
 } as const;
 
 const playgroundDir = fileURLToPath(new URL("..", import.meta.url));
@@ -171,7 +174,7 @@ export async function startServers({ playgroundOnly = false } = {}): Promise<
     const playground = start(
       "playground",
       path.join(playgroundDir, "node_modules", ".bin", "next"),
-      ["dev", "-p", String(3000 + OFFSET)],
+      ["dev", "-H", "127.0.0.1", "-p", String(3000 + OFFSET)],
       {
         cwd: playgroundDir,
         env: {

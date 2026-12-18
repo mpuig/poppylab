@@ -1,4 +1,5 @@
 "use client";
+import { forgetMemoryLines } from "./forget-memory-lines";
 import { inlineText } from "./inline-text";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUp, LoaderCircle } from "lucide-react";
@@ -126,7 +127,7 @@ export function Conversation({
   transcript: RefObject<HTMLDivElement | null>;
   taskInput: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const { companies, busy, messages } = p;
+  const { companies, busy, messages, native } = p;
   // A page made before it knew the conversation's language says English.
   const language = p.language ?? "en";
   // An open proposal expires on its own clock, which the guide reads too.
@@ -644,6 +645,32 @@ export function Conversation({
             />
           ) : null;
         })}
+        {native?.disclosure && (
+          <article className="message company-data native-disclosure">
+            <h3>Review details before sharing</h3>
+            <p>
+              Sharing sends the exact details below to {native.selected?.name}.
+              It does not approve or carry out the operation.
+            </p>
+            <p>Operation: {native.disclosure.operation}</p>
+            <p>Request URL</p>
+            <pre>
+              <code>{native.disclosure.url}</code>
+            </pre>
+            <p>Request body</p>
+            <pre>
+              <code>{native.disclosure.body}</code>
+            </pre>
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={busy}
+              onClick={() => void native.disclose()}
+            >
+              Share these details
+            </button>
+          </article>
+        )}
         {p.error && (
           <p className="error-message" role="alert">
             {p.error}
@@ -717,6 +744,60 @@ export function Conversation({
               {pageSay(language, "talkYourself", { name: canTalk!.name })}
             </button>
           )}
+        </div>
+      )}
+      {(native || p.forgetMemory || p.forgetMemoryStatus) && (
+        <div className="native-controls">
+          {native && (
+            <label>
+              Local Native session{" "}
+              <select
+                value={
+                  native.automatic ? "context" : (native.selected?.origin ?? "")
+                }
+                disabled={busy}
+                onChange={(event) =>
+                  native.selectNativeCompany(event.target.value)
+                }
+              >
+                <option value="">No company selected</option>
+                {native.automatic && (
+                  <option value="context" disabled>
+                    {native.selected?.name} (automatic)
+                  </option>
+                )}
+                {native.companies.map((c) => (
+                  <option key={c.origin} value={c.origin}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {native?.selected && !native.reviewing && (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={busy || !p.task.trim()}
+              onClick={() => {
+                giveBack();
+                void native.draft();
+              }}
+            >
+              Draft locally
+            </button>
+          )}
+          {p.forgetMemory && (
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={busy}
+              onClick={() => void p.forgetMemory?.()}
+            >
+              {forgetMemoryLines[language].label}
+            </button>
+          )}
+          <span role="status">{p.forgetMemoryStatus}</span>
         </div>
       )}
       {!p.missing && (

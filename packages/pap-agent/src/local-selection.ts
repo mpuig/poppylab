@@ -42,21 +42,23 @@ export async function localSelection(
       prior &&
       (!prior.fingerprint ||
         prior.fingerprint !== selectionFingerprint(held, prior.origin));
-    if (invalid && !clear) {
-      delete run.selectedService;
-      run.selectionGeneration = generation;
-      await saveRun(visitor, held);
-      return "unavailable";
-    }
+    // An explicit, independently bound selection may replace a stale
+    // preference. Restore alone must never cross a consent change.
     const fingerprint = origin && selectionFingerprint(next, origin);
     if (clear) delete run.selectedService;
     else if (
       origin &&
       fingerprint &&
-      (selection ? currentSelection(selection, held) : prior?.origin === origin)
+      (selection
+        ? currentSelection(selection, held)
+        : !invalid && prior?.origin === origin)
     ) {
       run.selectedService = { origin, fingerprint };
     } else {
+      if (invalid) {
+        delete run.selectedService;
+        run.selectionGeneration = generation;
+      }
       await saveRun(visitor, held);
       return "unavailable";
     }

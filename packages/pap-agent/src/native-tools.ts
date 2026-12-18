@@ -1,6 +1,7 @@
 /** Local workspace experiment. Discovery and its executable tools live for
  * one model loop only. No Company code or grant is cached across turns. */
 import type { ApiTool } from "@poppy-lab/pap-client";
+import type { ReadContracts } from "./openapi-runtime";
 import { hasNeed } from "./account-needs";
 import { companyName, originOf } from "./connections";
 import { notAddressed } from "./addressed";
@@ -55,9 +56,11 @@ export function nativeTools(
   const pending: Promise<unknown>[] = [];
   const current = () =>
     !closed &&
+    !turn.modelSignal?.aborted &&
     !failure &&
     (!aside || aside.current()) &&
     currentSelection(selection, held);
+  const canRead = () => current() && !proposed && addressed();
   // A model SDK may convert an exception into a tool result or time out
   // before it resolves. Keep PAP errors local and settle before saving.
   function guarded(work: () => Promise<unknown>) {
@@ -79,13 +82,21 @@ export function nativeTools(
   const results: { tool: string; output: unknown }[] = [];
 
   const hints = readHints(selection);
-  const contracts = hints ? new Map<string, string>() : undefined;
+  const contracts: ReadContracts | undefined = hints
+    ? new Map<string, string>()
+    : undefined;
   const direct = hints?.reads;
   const recent = hints?.mode === "recent";
   let next: ReadHint[] | undefined;
   const changed = {
     sent: false,
     reason: "Read definition changed. Ask the user to try again.",
+  };
+  const clearHints = () => {
+    if (!hints) return;
+    delete hints.reads;
+    delete hints.inspected;
+    delete hints.proposals;
   };
   // A list request and a typed call can arrive together. Neither may use
   // a different discovery or bypass a stale definition in the other path.
@@ -102,7 +113,7 @@ export function nativeTools(
         live.description !== hint.description ||
         JSON.stringify(live.schema) !== JSON.stringify(hint.schema)
       ) {
-        delete hints.reads;
+        clearHints();
         return undefined;
       }
     }
@@ -112,13 +123,15 @@ export function nativeTools(
   async function discover() {
     const tools = await (preparing ??= prepare());
     if (!tools) return changed;
-    if (!current() || proposed || !addressed()) return stopped;
+    if (!canRead()) return stopped;
     const list: Array<
       Pick<ApiTool, "description" | "schema"> & { name: string; ref: string }
     > = [];
     let remaining = 12000;
+    let readOnlyCount = 0;
     for (const [name, tool] of Object.entries(tools)) {
       if (tool.readOnly !== true) continue;
+      readOnlyCount++;
       const ref = `r${list.length + 1}`;
       const item = {
         ref,
@@ -138,8 +151,7 @@ export function nativeTools(
       !recent &&
       contracts &&
       list.length &&
-      list.length ===
-        Object.values(tools).filter((t) => t.readOnly === true).length &&
+      list.length === readOnlyCount &&
       list.every((item) => contracts.has(item.name))
     ) {
       next = list.map((item) =>
@@ -157,13 +169,7 @@ export function nativeTools(
         "Discover the selected Company's read tools only if a fresh lookup is requested. Use the returned reference with call_read. Never needed for recall or switching.",
       schema: schema({}),
       execute: async (input) => {
-        if (
-          Object.keys(input ?? {}).length ||
-          !current() ||
-          proposed ||
-          !addressed()
-        )
-          return stopped;
+        if (Object.keys(input ?? {}).length || !canRead()) return stopped;
         return (loading ??= guarded(discover));
       },
     },
@@ -217,9 +223,7 @@ export function nativeTools(
         typeof input?.args !== "string" ||
         Object.keys(input).length !== 2 ||
         input.args.length > 8000 ||
-        !current() ||
-        proposed ||
-        !addressed()
+        !canRead()
       )
         return stopped;
       let args: unknown;
@@ -245,14 +249,12 @@ export function nativeTools(
         description: `${hint.name}: ${hint.description}`,
         schema: structuredClone(hint.schema),
         execute: async (args) => {
-          if (!current() || proposed || !addressed() || hints.reads !== direct)
-            return stopped;
+          if (!canRead() || hints.reads !== direct) return stopped;
           started = true;
           return guarded(async () => {
             const tools = await (preparing ??= prepare());
             if (!tools) return changed;
-            if (!current() || !addressed() || hints.reads !== direct)
-              return stopped;
+            if (!canRead() || hints.reads !== direct) return stopped;
             return invoke(hint.name, tools[hint.name]!, args);
           });
         },
@@ -268,20 +270,14 @@ export function nativeTools(
       schema: schema({}),
       description: `Only if requested, read ${operation} once from the selected service. No arguments.`,
       execute: async (input) => {
-        if (
-          started ||
-          Object.keys(input ?? {}).length ||
-          !current() ||
-          !addressed()
-        )
+        if (started || Object.keys(input ?? {}).length || !canRead())
           return stopped;
         started = true;
         return guarded(async () => {
           const tools = await prepare();
           const tool = tools?.[operation];
           if (
-            !current() ||
-            !addressed() ||
+            !canRead() ||
             !tool?.readOnly ||
             contracts?.get(operation) !== contract
           )
@@ -306,10 +302,7 @@ export function nativeTools(
       closed = true;
       await Promise.all(pending);
       if (failure) {
-        if (hints) {
-          delete hints.reads;
-          delete hints.inspected;
-        }
+        clearHints();
         scope.stage = "pap";
         throw failure.error;
       }
@@ -320,7 +313,12 @@ export function nativeTools(
         delete hints.inspected;
         const contract =
           results.length === 1 && contracts?.get(results[0]!.tool);
-        if (contract && !hasNeed(target)) hints.inspected = contract;
+        delete hints.proposals;
+        if (contract && !hasNeed(target)) {
+          hints.inspected = contract;
+          if (contracts?.proposals?.contract === contract)
+            hints.proposals = contracts.proposals;
+        }
       }
       // Several calls have no single recent tool. Never use completion
       // order as the tie breaker. Recall and listing alone leave it alone.

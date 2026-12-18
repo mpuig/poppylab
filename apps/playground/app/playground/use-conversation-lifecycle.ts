@@ -103,6 +103,9 @@ export function useConversationLifecycle(
     setCardError,
     setChatLog,
     setStartingDirect,
+    setNativeCompany,
+    setNativeDisclosure,
+    setForgetMemoryStatus,
     setSending,
     setDiscovering,
     setAccountBusy,
@@ -178,9 +181,10 @@ export function useConversationLifecycle(
     };
   }
 
-  function conversationChange() {
+  function conversationChange({ preservePreview = false } = {}) {
     if (!canMutate() || !channel.conversation.beginMutation()) return;
     consentOffer.current = undefined;
+    if (!preservePreview) setNativeDisclosure(undefined);
     return conversationWork();
   }
 
@@ -213,6 +217,9 @@ export function useConversationLifecycle(
     if (!next) return;
     setPhase(next.phase);
     setEnded(keptUntil === undefined ? {} : { keptUntil });
+    setForgetMemoryStatus("");
+    setNativeCompany(undefined);
+    setNativeDisclosure(undefined);
     setSending(false);
     setDiscovering(false);
     setAccountBusy(false);
@@ -227,7 +234,10 @@ export function useConversationLifecycle(
   }
 
   function clearConversation() {
+    setNativeCompany(undefined);
+    setNativeDisclosure(undefined);
     setEnded(undefined);
+    setForgetMemoryStatus("");
     setSending(false);
     setDiscovering(false);
     setAccountBusy(false);
@@ -285,7 +295,11 @@ export function useConversationLifecycle(
     }
   }
 
-  async function restore(id: string, words = true) {
+  async function restore(
+    id: string,
+    words = true,
+    { resumeConsent = true } = {},
+  ) {
     const scope = channel.conversation;
     if (scope.id !== id) return;
     const read = scope.beginRestore();
@@ -310,7 +324,7 @@ export function useConversationLifecycle(
         setCompanies((before) =>
           companiesFrom(data.connections, before).map(readOnlyCompany),
         );
-      else completed = takeCompanyView(data, opening);
+      else completed = takeCompanyView(data, opening, undefined, resumeConsent);
 
       setFormer(formerFrom(data.former));
       if (words || opening || data.readOnly || completed) restoreWords(data);
@@ -455,6 +469,7 @@ export function useConversationLifecycle(
     data: ConsentAnswer,
     opening = false,
     checked?: ConsentSettled,
+    resumeConsent = true,
   ) {
     const previous = opening ? [] : shownCompanies.current;
     const settled =
@@ -490,6 +505,7 @@ export function useConversationLifecycle(
       ?.goOn?.until;
     const resumed = data.connections.find((c) => c.origin === answer?.resume);
     if (
+      resumeConsent &&
       answer &&
       resumed &&
       settled.completed.includes(resumed.origin) &&

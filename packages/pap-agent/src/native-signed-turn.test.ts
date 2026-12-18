@@ -15,12 +15,15 @@ import { clientFor } from "./agent-keys";
 import { connected } from "./company-fixture";
 import { defaultGrantStamp } from "./default-grant";
 import { nativeDefaultResource } from "./native-default-resource";
-import { nativeChatTurn } from "./native-entry";
+
 import {
   prepareSyntheticGrant,
   type SyntheticReadIssuance,
 } from "./native-read-grant-fixture";
-import type { SignedRehearsal } from "./native-service-read";
+import {
+  rehearseRead,
+  type SignedRehearsal,
+} from "./native-service-read-fixture";
 import { NativeWorkspace } from "./native-workspace";
 import { apiContract } from "./openapi-runtime";
 import { createRun, loadRun, memoryBackend, releaseRun } from "./runs";
@@ -279,7 +282,7 @@ it.each([
             return forged;
           },
         );
-        const response = await nativeChatTurn(
+        const response = await rehearseRead(
           {
             conversation: id,
             requireConversation: true,

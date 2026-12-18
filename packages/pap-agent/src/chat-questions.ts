@@ -77,7 +77,14 @@ export type Asking =
     }
   | { invitation: string }
   | { retry: { asked: string; company?: string } }
-  | { connect: { company: string; name: string; asked: string } }
+  | {
+      connect: {
+        company: string;
+        name: string;
+        asked: string;
+        offerId?: string;
+      };
+    }
   | { together: { at: string; also: string[] } }
   | { which_company: string[] };
 

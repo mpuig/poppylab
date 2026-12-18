@@ -1,28 +1,65 @@
-/** Internal local experiments only. No public channel imports this module. */
+/** Internal entry shared by the local development host and offline rehearsals. */
 import { runChat } from "./chat-engine";
-import { captureNative, type NativeInput } from "./native-admission";
-import { nativeTurn } from "./native-turn";
+import {
+  captureNative,
+  type NativeInput,
+  type NativePlan,
+} from "./native-admission";
+import type { Held } from "./runs";
+import { nativeTurn, type ReadRehearsal } from "./native-turn";
 import { bindDraft, publishDisclosure } from "./native-workspace";
 import { accountsIn } from "./history-provenance";
 import type { Caller } from "./web";
 
-import type { SyntheticReads } from "./native-service-read";
+export function nativeChatTurn(input: NativeInput, caller: Caller) {
+  return runNative(input, caller, { channel: "local" });
+}
 
-export async function nativeChatTurn(
+/** Only the host chooses the channel and can further narrow a captured plan.
+ * The Voice binding lives in testing.ts; it cannot supply dispatch fixtures. */
+type NativeHost =
+  | {
+      channel: "local";
+      rehearsal?: ReadRehearsal;
+      resolve?: ReturnType<typeof captureNative>;
+    }
+  | {
+      channel: "buffered-voice";
+      allows: (plan: NativePlan, held: Held) => boolean;
+      resolve?: ReturnType<typeof captureNative>;
+    };
+
+export async function runNative(
   input: NativeInput,
   caller: Caller,
-  fixtures?: SyntheticReads,
+  host: NativeHost,
 ) {
+  const { rehearsal } =
+    host.channel === "local" && process.env.VITEST ? host : {};
   let discovery = false;
   let publish: (() => void) | undefined;
   const result = await runChat(input, caller, () => {
-    const admit = captureNative(input);
+    const admit = host.resolve ?? captureNative(input);
     return {
-      channel: "local",
+      channel: host.channel,
       admit(request, held) {
         const plan = admit(request, held);
         if (!plan || !held) return null;
-        if (plan.kind === "serviceRead" && !fixtures) return null;
+        if (
+          host.channel === "buffered-voice" &&
+          ((plan.kind !== "local" &&
+            plan.kind !== "read" &&
+            !(plan.kind === "review" && request.body.noDecisions === true)) ||
+            !host.allows(plan, held))
+        )
+          return null;
+        if (
+          plan.kind === "serviceRead" &&
+          (!rehearsal || (plan.pair && !rehearsal.signed))
+        )
+          return null;
+        const outbound =
+          plan.kind === "prepare" || plan.kind === "revise" ? plan : undefined;
         discovery = plan.kind === "discovery" || plan.kind === "serviceRead";
         return {
           preserveQuestion:
@@ -35,26 +72,19 @@ export async function nativeChatTurn(
               turn,
               plan,
               (payload) => {
-                if (
-                  (plan.kind !== "prepare" && plan.kind !== "revise") ||
-                  !plan.preparation.localDraft
-                )
+                if (outbound?.preparation.kind !== "draft")
                   throw Error("Unexpected local draft");
-                if (!turn.scope.connection)
-                  throw Error("Missing draft context");
+                const { connection, context } = turn.scope;
+                if (!connection) throw Error("Missing draft context");
+                const { preparation, target } = outbound;
                 bindDraft(
-                  plan.preparation,
+                  preparation,
                   held,
-                  accountsIn(
-                    held.run,
-                    turn.scope.connection,
-                    turn.scope.context,
-                  ),
+                  accountsIn(held.run, connection, context),
                 );
-                publish = () =>
-                  publishDisclosure(plan.target, plan.preparation, payload);
+                publish = () => publishDisclosure(target, preparation, payload);
               },
-              fixtures,
+              rehearsal,
               () => {
                 discovery = true;
               },

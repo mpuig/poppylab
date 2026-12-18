@@ -74,11 +74,14 @@ function toEnd(transcript: HTMLElement | null) {
  * The playground, at `/playground` (a new conversation) and at
  * `/playground/<id>` (that conversation). Both routes render this.
  */
-export function Workspace() {
+export function Workspace({ localNative }: { localNative?: boolean }) {
   const [view, setView] = useState<View>("run");
   const transcript = useRef<HTMLDivElement>(null);
   const taskInput = useRef<HTMLTextAreaElement>(null);
-  const p = usePlayground({ onConnected: () => taskInput.current?.focus() });
+  const p = usePlayground({
+    localNative,
+    onConnected: () => taskInput.current?.focus(),
+  });
   // The agent account this browser is signed in to: undefined until read.
   const [account, setAccount] = useState<AccountView | null>();
   useEffect(() => {

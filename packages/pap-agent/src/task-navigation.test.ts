@@ -141,10 +141,6 @@ const input = (id: string, message: string, language: string) => ({
     apiKey: "offline-fixture",
   }),
 });
-const restrictedInput = (id: string, message: string, language: string) => ({
-  ...input(id, message, language),
-  nativeTaskNavigation: true as const,
-});
 const fixture = (
   work: (id: string) => Promise<void>,
   setup = seed,
@@ -166,41 +162,6 @@ const fixture = (
     },
   );
 
-function model(
-  choose: (
-    options: ReturnType<typeof taskNavigation>["options"],
-    tool: ApiTool,
-  ) => Promise<unknown>,
-) {
-  io.model.mockImplementation(
-    async (
-      _provider: string,
-      messages: { content: string }[],
-      tools: Record<string, ApiTool>,
-      config: { context: string },
-    ) => {
-      expect(Object.keys(tools)).toEqual(["navigate_task"]);
-      expect(messages).toHaveLength(1);
-      expect(config.context).toContain("La meva etiqueta de devolució");
-      for (const withheld of [
-        "private account excerpt",
-        "private result",
-        "public answer",
-        "private-account",
-        privateOrigin,
-        "public-task",
-        "private-task",
-      ])
-        expect(config.context).not.toContain(withheld);
-      await choose(
-        JSON.parse(config.context.split(" Options: ").at(-1)!),
-        tools.navigate_task!,
-      );
-      return "The transfer was sent.";
-    },
-  );
-}
-
 type ModelConfig = { context: string; unanswered: () => string };
 const optionsIn = (
   config: ModelConfig,
@@ -215,6 +176,7 @@ function ordinaryModel(
   ) => Promise<string>,
   expectedTools = [
     "calculate",
+    "list_connected_companies",
     "list_services",
     "navigate_task",
     "suggest_company",
@@ -237,30 +199,129 @@ function ordinaryModel(
   );
 }
 
-it.each([true, false])(
-  "never combines service listing with navigation (list first: %s)",
-  (first) =>
-    fixture(async (id) => {
+it("binds a status-only answer to the observed account without contacting a Company", () =>
+  fixture(async (id) => {
+    ordinaryModel(async (tools) => {
+      expect(await tools.list_connected_companies!.execute({})).toEqual({
+        ok: true,
+        companies: [
+          { name: "Public", origin: publicOrigin, status: "signed_out" },
+          { name: "Private", origin: privateOrigin, status: "signed_in" },
+        ],
+      });
+      return "Private is signed in.";
+    });
+    expect(
+      await nativeChatTurn(
+        input(id, "Which ones are signed in?", "en"),
+        caller,
+      ),
+    ).toMatchObject({ status: 200, body: { text: "Private is signed in." } });
+    expect(
+      (await loadRun(visitor, id))!.run.history.at(-1)?.accounts,
+    ).toContain(privateOrigin);
+  }));
+
+it("rejects overlapping status calls even when the first resolves last", () =>
+  fixture(async (id) => {
+    const before = (await loadRun(visitor, id))!.run;
+    ordinaryModel(async (tools) => {
+      const read = () => tools.list_connected_companies!.execute({});
+      const [first, second] = await Promise.all([read(), read()]);
+      expect(first).toMatchObject({ ok: true });
+      expect(second).toMatchObject({ ok: false });
+      return "FORGED status";
+    });
+    const result = await nativeChatTurn(
+      input(id, "Check my connections", "en"),
+      caller,
+    );
+    expect(result.status).toBe(200);
+    expect(JSON.stringify(result.body)).not.toContain("FORGED");
+    expect((await loadRun(visitor, id))!.run.history).toEqual(before.history);
+  }));
+
+it.each([
+  "list_services",
+  "navigate_task",
+  "calculate",
+  "malformed",
+  "duplicate",
+])("rejects status mixed with %s", (mode) =>
+  fixture(async (id) => {
+    for (const first of [true, false]) {
       const before = (await loadRun(visitor, id))!.run;
-      ordinaryModel(async ({ list_services, navigate_task }, config) => {
-        const [task] = optionsIn(config);
-        if (first) await list_services!.execute({});
-        await navigate_task!.execute({ action: "pause", ref: task!.ref });
-        if (!first) await list_services!.execute({});
-        return "Forged task receipt";
+      ordinaryModel(async (tools, config) => {
+        const check = () => tools.list_connected_companies!.execute({});
+        if (first) await check();
+        if (mode === "navigate_task")
+          await tools.navigate_task!.execute({
+            action: "pause",
+            ref: optionsIn(config)[0]!.ref,
+          });
+        else if (mode === "calculate")
+          await tools.calculate!.execute({ expression: "2+3" });
+        else if (mode === "malformed")
+          await tools.list_connected_companies!.execute({ extra: 1 });
+        else if (mode === "duplicate") await check();
+        else await tools.list_services!.execute({});
+        if (!first) await check();
+        return "FORGED status";
       });
       const result = await nativeChatTurn(
-        input(id, "Pause and suggest a service", "en"),
+        input(id, "Show my connections", "en"),
         caller,
       );
       expect(result.status).toBe(200);
-      expect(result.body).not.toHaveProperty("taskReceipt");
-      expect(result.body).not.toHaveProperty("suggestedCompany");
-      expect(JSON.stringify(result.body)).not.toContain("Forged");
+      expect(JSON.stringify(result.body)).not.toMatch(
+        /FORGED|suggestedCompany|taskReceipt/,
+      );
       const after = (await loadRun(visitor, id))!.run;
-      expect(after.taskMemory).toEqual(before.taskMemory);
       expect(after.history).toEqual(before.history);
-    }),
+      expect(after.taskMemory).toEqual(before.taskMemory);
+    }
+  }),
+);
+
+it.each([true, false])(
+  "never combines service listing with navigation (list first: %s)",
+  (first) =>
+    fixture(
+      async (id) => {
+        const before = (await loadRun(visitor, id))!.run;
+        ordinaryModel(async ({ list_services, navigate_task }, config) => {
+          const [task] = optionsIn(config);
+          if (first) await list_services!.execute({});
+          await navigate_task!.execute({ action: "pause", ref: task!.ref });
+          if (!first) await list_services!.execute({});
+          return "Forged task receipt";
+        });
+        const result = await nativeChatTurn(
+          input(id, "Pause and suggest a service", "en"),
+          caller,
+        );
+        expect(result.status).toBe(200);
+        expect(result.body).not.toHaveProperty("taskReceipt");
+        expect(result.body).not.toHaveProperty("suggestedCompany");
+        expect(result.body).not.toHaveProperty("summary");
+        expect(JSON.stringify(result.body)).not.toContain("Forged");
+        const after = (await loadRun(visitor, id))!.run;
+        expect(after.taskMemory).toEqual(before.taskMemory);
+        expect(after.history).toEqual(before.history);
+        expect(after.summary).toEqual(before.summary);
+      },
+      (run) => {
+        seed(run);
+        run.summary = {
+          text: "An earlier topic.",
+          through: 1,
+          at: Date.now(),
+          companies: [],
+          accounts: [],
+          held: {},
+        };
+      },
+    ),
 );
 
 it("answers, calculates, pauses and resumes through the same no-target Native API", () =>
@@ -342,11 +403,6 @@ it("pauses and resumes the exact previous topic with retained terminal operation
       declined: operation("declined", "declined"),
     });
     expect(before.asking).toBeUndefined();
-
-    expect(
-      (await nativeChatTurn(restrictedInput(id, "Pause", "en"), caller)).status,
-    ).toBe(400);
-    expect(io.model).not.toHaveBeenCalled();
 
     for (const [action, message, language] of [
       ["pause", "Deixem en suspens el tema de l’etiqueta", "ca"],
@@ -577,6 +633,16 @@ it("does not widen old local read or invalid control callers into ordinary Nativ
     expect(
       (
         await nativeChatTurn(
+          { ...base, nativeTaskNavigation: true } as Parameters<
+            typeof nativeChatTurn
+          >[0],
+          caller,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await nativeChatTurn(
           {
             ...base,
             read: async () => ({
@@ -588,13 +654,23 @@ it("does not widen old local read or invalid control callers into ordinary Nativ
         )
       ).status,
     ).toBe(400);
+    expect(
+      (
+        await nativeChatTurn(
+          { ...base, nativeRead: true } as unknown as Parameters<
+            typeof nativeChatTurn
+          >[0],
+          caller,
+        )
+      ).status,
+    ).toBe(400);
     expect(io.model).not.toHaveBeenCalled();
     io.model.mockImplementationOnce(async (_provider, _messages, tools) => {
       expect(Object.keys(tools)).toEqual(["calculate"]);
       return "Read-only local answer.";
     });
     expect(
-      await nativeChatTurn({ ...base, nativeRead: true }, caller),
+      await nativeChatTurn({ ...base, nativeWindow: "extended" }, caller),
     ).toMatchObject({
       status: 200,
       body: { text: "Read-only local answer." },
@@ -616,32 +692,52 @@ it("refuses plain Native turns on a public deployment even with a local caller",
 
 it("pauses in Catalan and resumes the exact prior topic in French without a service call", () =>
   fixture(async (id) => {
-    model(async ([active, hidden], tool) => {
+    ordinaryModel(async ({ navigate_task }, config) => {
+      const options = optionsIn(config);
+      const [active, hidden] = options;
       expect(active?.state).toBe("active");
+      expect(active?.context).toEqual(["La meva etiqueta de devolució"]);
       expect(hidden?.context).toEqual([]);
-      await tool.execute({ action: "pause", ref: active?.ref });
+      for (const withheld of [
+        "private account excerpt",
+        "private result",
+        "private-account",
+        "public-task",
+        "private-task",
+      ])
+        expect(JSON.stringify(options)).not.toContain(withheld);
+      await navigate_task!.execute({ action: "pause", ref: active?.ref });
+      return "The transfer was sent.";
     });
     const paused = await nativeChatTurn(
-      restrictedInput(id, "Deixem aquest tema en suspens, si us plau", "ca"),
+      input(id, "Deixem aquest tema en suspens, si us plau", "ca"),
       caller,
     );
     expect(paused).toMatchObject({
       status: 200,
-      body: { text: expect.stringContaining("en pausa") },
+      body: {
+        text: expect.stringContaining("en pausa"),
+        taskReceipt: { transition: "suspended" },
+      },
     });
     expect(
       (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
     ).toMatchObject({ id: "public-task", state: "suspended", revision: 2 });
-    model(async ([previous], tool) =>
-      tool.execute({ action: "resume", ref: previous?.ref }),
-    );
+    ordinaryModel(async ({ navigate_task }, config) => {
+      const [previous] = optionsIn(config);
+      await navigate_task!.execute({ action: "resume", ref: previous?.ref });
+      return "The transfer was sent.";
+    });
     const resumed = await nativeChatTurn(
-      restrictedInput(id, "Revenons au premier sujet de la liste", "fr"),
+      input(id, "Revenons au premier sujet de la liste", "fr"),
       caller,
     );
     expect(resumed).toMatchObject({
       status: 200,
-      body: { text: expect.stringContaining("Revenons") },
+      body: {
+        text: expect.stringContaining("Revenons"),
+        taskReceipt: { transition: "resumed" },
+      },
     });
     expect(
       (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
@@ -653,29 +749,37 @@ it.each(["clarify", "abstain", "duplicate", "conflict", "forged"])(
   (choice) =>
     fixture(async (id) => {
       const before = (await loadRun(visitor, id))?.run.taskMemory;
-      model(async ([active, suspended], tool) => {
-        if (choice === "abstain") return;
+      ordinaryModel(async ({ navigate_task }, config) => {
+        const [active, suspended] = optionsIn(config);
+        if (choice === "abstain") return "Je n'ai rien changé.";
         if (choice === "clarify")
-          return tool.execute({ action: "clarify", ref: null });
-        if (choice === "forged")
-          return tool.execute({ action: "pause", ref: "public-task" });
-        await tool.execute({ action: "pause", ref: active?.ref });
-        return choice === "duplicate"
-          ? tool.execute({ action: "pause", ref: active?.ref })
-          : tool.execute({ action: "resume", ref: suspended?.ref });
+          await navigate_task!.execute({ action: "clarify", ref: null });
+        else if (choice === "forged")
+          await navigate_task!.execute({ action: "pause", ref: "public-task" });
+        else {
+          await navigate_task!.execute({ action: "pause", ref: active?.ref });
+          await navigate_task!.execute(
+            choice === "duplicate"
+              ? { action: "pause", ref: active?.ref }
+              : { action: "resume", ref: suspended?.ref },
+          );
+        }
+        return "The transfer was sent.";
       });
       const result = await nativeChatTurn(
-        restrictedInput(
-          id,
-          "Reprenons celui-là. Et renvoyez le paiement ?",
-          "fr",
-        ),
+        input(id, "Reprenons celui-là. Et renvoyez le paiement ?", "fr"),
         caller,
       );
       expect(result).toMatchObject({
         status: 200,
-        body: { text: expect.stringContaining("Quel sujet") },
+        body: {
+          text:
+            choice === "abstain"
+              ? "Je n'ai rien changé."
+              : expect.stringContaining("Quel sujet"),
+        },
       });
+      expect(result.body).not.toHaveProperty("taskReceipt");
       expect((await loadRun(visitor, id))?.run.taskMemory).toEqual(before);
     }),
 );
@@ -757,31 +861,32 @@ it("rejects a ref from another frame and late calls", () =>
     expect(second.commit()).toBe("clarify");
   }));
 
-it("rejects mixed, public, and nonlocal inputs before the model", () =>
+it("rejects retired, mixed, public, and nonlocal inputs before the model", () =>
   fixture(async (id) => {
-    const base = restrictedInput(id, "Pause", "en");
-    expect((await chatTurn(base, caller)).status).toBe(400);
-    expect(
-      (await nativeChatTurn(base, { ...caller, localDev: false })).status,
-    ).toBe(400);
-    expect(
-      (await nativeChatTurn({ ...base, nativeRead: true }, caller)).status,
-    ).toBe(400);
+    const base = input(id, "Pause", "en");
+    const retired = {
+      ...base,
+      nativeTaskNavigation: true,
+    } as Parameters<typeof nativeChatTurn>[0];
+    expect((await chatTurn(retired, caller)).status).toBe(400);
+    expect((await nativeChatTurn(retired, caller)).status).toBe(400);
     expect(
       (
         await nativeChatTurn(
-          { ...base, nativeAside: { selection: { company: publicOrigin } } },
+          { ...retired, nativeRead: true } as unknown as Parameters<
+            typeof nativeChatTurn
+          >[0],
           caller,
         )
       ).status,
     ).toBe(400);
     expect(
+      (await nativeChatTurn(base, { ...caller, localDev: false })).status,
+    ).toBe(400);
+    expect(
       (
         await nativeChatTurn(
-          {
-            ...base,
-            read: async () => ({ ...(await base.read()), companies: true }),
-          },
+          { ...base, nativeAside: { selection: { company: publicOrigin } } },
           caller,
         )
       ).status,
@@ -793,10 +898,9 @@ it("refuses pending work without consuming it", () =>
   fixture(
     async (id) => {
       const before = (await loadRun(visitor, id))?.run;
-      for (const makeInput of [input, restrictedInput])
-        expect(
-          (await nativeChatTurn(makeInput(id, "Pause", "en"), caller)).status,
-        ).toBe(400);
+      expect(
+        (await nativeChatTurn(input(id, "Pause", "en"), caller)).status,
+      ).toBe(400);
       const after = (await loadRun(visitor, id))?.run;
       expect(after?.waiting).toBe(before?.waiting);
       expect(after?.taskMemory).toEqual(before?.taskMemory);
@@ -811,24 +915,24 @@ it("refuses pending work without consuming it", () =>
 it("leaves legacy history unselectable without an exact task revision", () =>
   fixture(
     async (id) => {
-      io.model.mockImplementation(
-        async (_provider, _messages, tools, config) => {
-          expect(config.context).toContain("Options: []");
-          await tools.navigate_task.execute({
-            action: "resume",
-            ref: "legacy guessing",
-          });
-          return "I resumed it.";
+      ordinaryModel(
+        async (_tools, config) => {
+          expect(config.context).not.toContain("Options:");
+          return "No topic to resume.";
         },
+        [
+          "calculate",
+          "list_connected_companies",
+          "list_services",
+          "suggest_company",
+        ],
       );
-      const result = await nativeChatTurn(
-        restrictedInput(id, "Resume", "en"),
-        caller,
-      );
+      const result = await nativeChatTurn(input(id, "Resume", "en"), caller);
       expect(result).toMatchObject({
         status: 200,
-        body: { text: expect.stringContaining("Which topic") },
+        body: { text: "No topic to resume." },
       });
+      expect(result.body).not.toHaveProperty("taskReceipt");
       expect(
         (await loadRun(visitor, id))?.run.taskMemory?.tasks[0]?.state,
       ).toBe("active");
@@ -839,25 +943,61 @@ it("leaves legacy history unselectable without an exact task revision", () =>
     },
   ));
 
-it("does not commit a staged action when the model loop falls back after a timeout", () =>
-  fixture(async (id) => {
-    io.model.mockImplementation(async (_provider, _messages, tools, config) => {
-      const [active] = JSON.parse(config.context.split(" Options: ").at(-1));
-      await tools.navigate_task.execute({ action: "pause", ref: active.ref });
-      return config.unanswered();
-    });
-    const result = await nativeChatTurn(
-      restrictedInput(id, "Pause this", "en"),
-      caller,
+it.each(["version", "deadline"])(
+  "withholds connection status on a final save %s race",
+  async (race) => {
+    const storage = memoryBackend();
+    const put = storage.put.bind(storage);
+    let raced = false;
+    storage.put = async (...args) => {
+      const [user, key, , , , guard] = args;
+      if (
+        !raced &&
+        key.startsWith("run:") &&
+        args[3] !== null &&
+        !(args[2] as Run).busy &&
+        guard?.before
+      ) {
+        raced = true;
+        if (race === "deadline") vi.setSystemTime(guard.before);
+        else {
+          const stored = await storage.get(user, key);
+          const newer = structuredClone(stored!.value) as Run;
+          newer.connections[1]!.accountUnavailable = true;
+          expect(await put(user, key, newer, stored!.version)).toBe(true);
+        }
+      }
+      return put(...args);
+    };
+    await fixture(
+      async (id) => {
+        const before = (await loadRun(visitor, id))!.run;
+        ordinaryModel(async (tools) => {
+          await tools.list_connected_companies!.execute({});
+          return "Obsolete connection answer.";
+        });
+        const result = await nativeChatTurn(
+          input(id, "Who is connected?", "en"),
+          caller,
+        );
+        expect(raced).toBe(true);
+        expect(result).toMatchObject({
+          status: 409,
+          body: { code: "conversation_save_conflict" },
+        });
+        expect(JSON.stringify(result.body)).not.toContain("Obsolete");
+        const after = (await loadRun(visitor, id))!.run;
+        expect(after.busy).toBe(false);
+        expect(after.history).toEqual(before.history);
+        expect(after.transcript).toEqual(before.transcript);
+        if (race === "version")
+          expect(after.connections[1]!.accountUnavailable).toBe(true);
+      },
+      seed,
+      storage,
     );
-    expect(result).toMatchObject({
-      status: 200,
-      body: { text: expect.stringContaining("Which topic") },
-    });
-    expect(
-      (await loadRun(visitor, id))?.run.taskMemory?.tasks[0],
-    ).toMatchObject({ state: "active", revision: 1 });
-  }));
+  },
+);
 
 it("does not report success if the guarded save loses the lease", async () => {
   const storage = memoryBackend();

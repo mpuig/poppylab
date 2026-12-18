@@ -7,14 +7,17 @@ import type { Caller } from "./web";
 export async function forgetConversationMemory(
   caller: Caller,
   conversation: string,
+  snapshot?: { version: number; before: number },
 ): Promise<"forgotten" | "unavailable" | "busy" | "unconfirmed"> {
   if (!caller.authentic || !caller.localDev) return "unavailable";
   const visitor = caller.user(false);
   if (!visitor) return "unavailable";
   try {
-    const held = await acquireRun(visitor, conversation);
+    const held = await acquireRun(visitor, conversation, snapshot?.version);
     if (!held) return "unavailable";
     if (held === "busy") return "busy";
+    if (snapshot)
+      held.statusSnapshot = { version: held.version, before: snapshot.before };
     forgetEarlier(held.run);
     const generation = held.run.memoryGeneration;
     await saveRun(visitor, held);

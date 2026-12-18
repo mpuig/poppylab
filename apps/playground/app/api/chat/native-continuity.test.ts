@@ -12,6 +12,7 @@ import {
   NativeWorkspace,
   readingAnswer,
   isReading,
+  readingSent,
 } from "@poppy-lab/pap-agent/testing";
 import { withAgentRuntime } from "@/lib/agent";
 import { isChatReply, readAnswer } from "@/app/playground/answer-events";
@@ -19,6 +20,7 @@ import { POST } from "./route";
 const io = vi.hoisted(() => ({
   model: vi.fn(),
   choose: vi.fn(),
+  summarize: vi.fn(),
   network: vi.fn(),
   selected: undefined as NativeWorkspace["selection"],
   cookie: "n".repeat(43),
@@ -43,6 +45,7 @@ vi.mock("@poppy-lab/llm-adapters/server", async (original) => ({
   ...(await original<typeof import("@poppy-lab/llm-adapters/server")>()),
   runModel: io.model,
   askModel: io.choose,
+  summarize: io.summarize,
 }));
 vi.mock("@poppy-lab/pap-client", async (original) => ({
   ...(await original<typeof import("@poppy-lab/pap-client")>()),
@@ -52,7 +55,10 @@ vi.mock("@poppy-lab/pap-client", async (original) => ({
 const home = "http://localhost:3000";
 let id: string;
 let run: Run;
+let now = Date.now();
 beforeEach(async () => {
+  // Keep the isolate's per-minute chat capacity independent across cases.
+  vi.useFakeTimers({ toFake: ["Date"], now: (now += 61_000) });
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("POPPY_PUBLIC", "false");
   vi.stubEnv("AGENT_PUBLIC_ORIGIN", "");
@@ -83,6 +89,7 @@ beforeEach(async () => {
   await seedRun(io.cookie, id, run);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
@@ -109,8 +116,10 @@ function request(
     }),
   });
 }
-const ordinary = (message: string) =>
-  withAgentRuntime(async () => chat(request(message), await cookies()));
+const ordinary = (message: string, extra?: Record<string, unknown>) =>
+  withAgentRuntime(async () =>
+    chat(request(message, false, extra), await cookies()),
+  );
 it.each([false, true])(
   "continues a Playground conversation across a buffered local turn (events: %s)",
   async (events) => {
@@ -336,6 +345,138 @@ it("uses one selected workspace for dialogue, calculation, recall, refresh and a
   expect(io.model).toHaveBeenCalledTimes(7);
   expect(io.choose).not.toHaveBeenCalled();
   expect(run.busy).toBe(false);
+});
+
+it("compares Current and Native for a selected Company lookup and recall (offline, scripted models)", async () => {
+  const cedar = "https://cedar.example";
+  const schemaUrl = `${cedar}/poppy/openapi.json`;
+  const resourceUrl = `${cedar}/.well-known/oauth-protected-resource`;
+  const balanceUrl = `${cedar}/api/balance`;
+  const lookup = "Check my balance now.";
+  const recall = "Without checking again, what balance did you report earlier?";
+  const key = await createIdentity();
+  vi.stubEnv("POPPY_IDENTITY", JSON.stringify(key));
+  vi.stubEnv("PAP_ACCOUNT_ORIGINS", cedar);
+  const fetchOutsideFixture = vi.fn(() => {
+    throw Error("Unexpected fetch outside the Company fixture");
+  });
+  vi.stubGlobal("fetch", fetchOutsideFixture);
+  const seed = structuredClone(run);
+  seed.connections[1] = {
+    ...connected(cedar, "Cedar", "poppy:read"),
+    visitor: run.visitor!,
+    incarnation: crypto.randomUUID(),
+    companyAccount: crypto.randomUUID(),
+    consentVersion: 1,
+    dpop: key.privateKey,
+  };
+  io.network.mockImplementation(async (url: string, init?: RequestInit) => {
+    expect(init?.method ?? "GET").toBe("GET");
+    if (url === cedar) return discovered(cedar, "Cedar");
+    if (url === resourceUrl)
+      return { resource: cedar, authorization_servers: [cedar] };
+    if (url === schemaUrl)
+      return {
+        servers: [{ url: cedar }],
+        paths: {
+          "/api/balance": {
+            get: {
+              operationId: "read_balance",
+              "x-poppy-scopes": ["poppy:read"],
+            },
+          },
+        },
+      };
+    expect(url).toBe(balanceUrl);
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe("DPoP access-cedar.example");
+    expect(headers.get("DPoP")).toBeTruthy();
+    return { balance: 319, currency: "EUR" };
+  });
+  io.choose.mockImplementation(async (_provider, question) => {
+    expect(isReading(question)).toBe(true); // Explicit choice needs no routing.
+    return readingAnswer({
+      kind:
+        readingSent(question).message === recall
+          ? "about_conversation"
+          : "request",
+    });
+  });
+
+  // These scripts verify tool dispatch, retained context and the rendered reply.
+  // They do not measure live model accuracy, provider requests or latency.
+  const compare = async (arm: "Current" | "Native") => {
+    id = crypto.randomUUID();
+    run = structuredClone(seed);
+    await seedRun(io.cookie, id, run);
+    const native = arm === "Native";
+    if (native) io.selected = new NativeWorkspace().select({ id, run }, cedar);
+    const turn = async (message: string, expectedContacts: string[]) => {
+      io.choose.mockClear();
+      io.model.mockClear();
+      io.network.mockClear();
+      const target = { company: cedar };
+      const response = native
+        ? await POST(request(message, false, target))
+        : await ordinary(message, target);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-poppy-conversation")).toBe(id);
+      const reply = await response.json();
+      expect(isChatReply(reply)).toBe(true);
+      expect(reply.text).toContain("319 EUR");
+      expect(io.choose).toHaveBeenCalledTimes(native ? 0 : 1);
+      expect(io.model).toHaveBeenCalledTimes(1);
+      // Only expected Cedar GETs: no writes, extra reads or contacts at Aster.
+      expect(
+        io.network.mock.calls
+          .map(([url, init]) => `${init?.method ?? "GET"} ${url}`)
+          .sort(),
+      ).toEqual(expectedContacts.map((url) => `GET ${url}`).sort());
+      return reply.text;
+    };
+    io.model.mockImplementationOnce(
+      async (_provider, _messages, tools: Record<string, ApiTool>) => {
+        let result: unknown;
+        if (native) {
+          const { reads } = (await tools.list_reads!.execute({})) as {
+            reads: { ref: string; name: string }[];
+          };
+          const ref = reads.find(({ name }) => name === "read_balance")!.ref;
+          result = await tools.call_read!.execute({ ref, args: "{}" });
+        } else {
+          result = await tools.read_balance!.execute({});
+        }
+        expect(result).toEqual({ balance: 319, currency: "EUR" });
+        const { balance, currency } = result as {
+          balance: number;
+          currency: string;
+        };
+        return `Cedar's balance is ${balance} ${currency}.`;
+      },
+    );
+    const answer = await turn(lookup, [
+      cedar,
+      resourceUrl,
+      schemaUrl,
+      balanceUrl,
+    ]);
+    io.model.mockImplementationOnce(async (_provider, messages) => {
+      expect(messages).toContainEqual({ role: "assistant", content: answer });
+      return "The balance reported earlier was 319 EUR.";
+    });
+    const recalled = await turn(recall, native ? [] : [cedar, schemaUrl]);
+    if (native) {
+      expect(answer).toContain("Reported by cedar.example (read_balance)");
+      expect(recalled).toContain(
+        "Earlier observation from cedar.example (read_balance)",
+      );
+    }
+    expect(run.busy).toBe(false);
+  };
+  await compare("Current");
+  await compare("Native");
+  expect(io.summarize).not.toHaveBeenCalled();
+  expect(fetchOutsideFixture).not.toHaveBeenCalled();
 });
 
 it("rejects a different visitor and targeted work without fallback or side effects", async () => {

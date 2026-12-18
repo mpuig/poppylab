@@ -15,7 +15,8 @@ import type {
   InitializableState,
   CompanyDefinition,
 } from "@poppy-lab/pap-company";
-import { nativeChatTurn } from "./native-entry";
+import { retainedEvidence } from "./native-evidence";
+
 import {
   prepareSyntheticGrant,
   type SyntheticReadIssuance,
@@ -26,7 +27,10 @@ import { NativeWorkspace } from "./native-workspace";
 import { apiContract } from "./openapi-runtime";
 import { createRun, loadRun, memoryBackend, releaseRun } from "./runs";
 import { runWithAgentRuntime } from "./runtime-config";
-import type { SignedRehearsal } from "./native-service-read";
+import {
+  rehearseRead,
+  type SignedRehearsal,
+} from "./native-service-read-fixture";
 import { juniperCompany } from "../../../apps/juniper/src/juniper";
 import { lantern } from "../../../apps/lantern/src/lantern";
 import { harborline } from "../../../apps/harborline/src/harborline";
@@ -119,6 +123,9 @@ const demos = [
     consent: { "espi_meter_UP-E1": "yes" },
   },
 ] as const;
+const pairDemos = [demos[0], demos[2]] as const;
+const pairMessage =
+  "What are my Juniper basket total and Harborline checking balance?";
 const originOf = (name: string) => `https://${name}.example`;
 function lab<S extends InitializableState<S>>(
   name: string,
@@ -156,11 +163,29 @@ const cases = [
     mode: "isolated",
     duplicateOrders: true,
   },
+  ...(["none", "during-first", "during-second"] as const).map((revocation) => ({
+    title:
+      revocation === "during-second"
+        ? "withholds both facts when Juniper is revoked during Harborline dispatch"
+        : revocation === "during-first"
+          ? "withholds both facts when Harborline is revoked during Juniper dispatch"
+          : "reads the host-authorized Juniper and Harborline pair only",
+    selected: pairDemos[0],
+    mode: "pair" as const,
+    duplicateOrders: false,
+    revocation,
+  })),
 ];
 
 it.each(cases)(
   "Signed read with five connected gateways: $title",
-  async ({ selected, mode, duplicateOrders }) => {
+  async (testCase) => {
+    const { selected, mode, duplicateOrders } = testCase;
+    const pair = mode === "pair";
+    const revocation = "revocation" in testCase ? testCase.revocation : "none";
+    const message = pair ? pairMessage : selected.message;
+    const expectedReads =
+      pair && revocation !== "during-first" ? pairDemos : [selected];
     const forbid = vi.fn(() => {
       throw Error("Unexpected network");
     });
@@ -267,21 +292,25 @@ it.each(cases)(
         const { id } = held;
         expect(await releaseRun(visitor, held)).toBe(true);
         const run = (await loadRun(visitor, id))!.run;
-        const tickets = demos.map((d) => {
+        const selections = (pair ? pairDemos : demos).map((d) => {
           const origin = originOf(d.name);
           const url = specUrls.get(origin)!;
           const workspace = new NativeWorkspace("direct");
           workspace.select({ id, run }, origin);
-          return workspace.aside(
-            null,
-            d.operation,
-            selected.message,
-            apiContract(url, JSON.parse(fixtures.get(url)!.json)),
-          );
+          return {
+            workspace,
+            ticket: workspace.aside(
+              null,
+              d.operation,
+              message,
+              apiContract(url, JSON.parse(fixtures.get(url)!.json)),
+            ),
+          };
         });
+        const tickets = selections.map(({ ticket }) => ticket);
         gatewayCalls.length = 0; // Only count Company contact during the turn.
         const sent: string[] = [];
-        let dispatched: unknown;
+        const dispatched: unknown[] = [];
         let modelFinished = false;
         const providerProse = "Unverified prose from the selection model.";
         const signed: SignedRehearsal = {
@@ -297,53 +326,97 @@ it.each(cases)(
             beforeSend();
             sent.push(`${init.method} ${url}`);
             const origin = new URL(url).origin;
+            if (pair) {
+              expect(init.headers).toMatchObject({
+                Authorization: `DPoP ${run.connections.find((c) => c.url === origin)!.token}`,
+                DPoP: expect.stringMatching(/\S/),
+                Signature: expect.stringMatching(/\S/),
+                "Signature-Input": expect.stringMatching(/\S/),
+                "Poppy-Session": expect.stringMatching(/\S/),
+              });
+            }
             const response = await gateways.get(origin)!(url, init);
             const raw = await response.text();
             if (response.status !== 200 || Buffer.byteLength(raw) > 16000)
               throw Error("Bad response");
-            const payload: unknown = JSON.parse(raw);
+            let payload: unknown = JSON.parse(raw);
             if (duplicateOrders) {
               const { orders } = payload as { orders: unknown[] };
               if (!orders.length) throw Error("Missing Lantern orders fixture");
-              dispatched = { orders: [...orders, ...orders] };
-            } else {
-              dispatched = payload;
+              payload = { orders: [...orders, ...orders] };
             }
-            return dispatched;
+            dispatched.push(payload);
+            // The first GET has succeeded; withdraw Harborline before returning
+            // the first response to the pair resolver.
+            if (
+              revocation === "during-first" &&
+              origin === originOf(pairDemos[0].name)
+            )
+              selections[1]!.workspace.clear();
+            if (
+              revocation === "during-second" &&
+              origin === originOf(pairDemos[1].name)
+            )
+              selections[0]!.workspace.clear();
+            return payload;
           },
         };
         model.mockImplementationOnce(
           async (_p, messages, tools: Record<string, ApiTool>) => {
-            expect(messages).toEqual([
-              { role: "user", content: selected.message },
-            ]);
-            const expectedTools = ["list_services", "read_service"];
+            expect(messages).toEqual([{ role: "user", content: message }]);
+            const expectedTools = [
+              "list_services",
+              pair ? "read_services" : "read_service",
+            ];
             if (mode === "local") expectedTools.push("calculate");
             expect(Object.keys(tools).sort()).toEqual(expectedTools.sort());
             const { services } = (await tools.list_services!.execute({})) as {
-              services: { operation: string; ref: string }[];
+              services: { operation?: string; ref: string }[];
             };
-            expect(services).toHaveLength(5);
-            const ref = services.find(
-              (s) => s.operation === selected.operation,
-            )!.ref;
-            expect(await tools.read_service!.execute({ ref })).toEqual({
-              staged: true,
-            });
+            if (pair) {
+              expect(
+                services
+                  .flatMap((s) =>
+                    Object.hasOwn(s, "operation") ? [s.operation] : [],
+                  )
+                  .sort(),
+              ).toEqual(pairDemos.map((d) => d.operation).sort());
+              const refs = pairDemos.map(
+                ({ operation }) =>
+                  services.find((s) => s.operation === operation)!.ref,
+              );
+              expect(new Set(refs).size).toBe(2);
+              expect(
+                await tools.read_services!.execute({ refs: refs.reverse() }),
+              ).toEqual({
+                staged: true,
+              });
+            } else {
+              expect(services).toHaveLength(5);
+              const ref = services.find(
+                (s) => s.operation === selected.operation,
+              )!.ref;
+              expect(await tools.read_service!.execute({ ref })).toEqual({
+                staged: true,
+              });
+            }
             expect(sent).toEqual([]);
             expect(gatewayCalls).toEqual([]);
             modelFinished = true;
             return providerProse;
           },
         );
-        const response = await nativeChatTurn(
+        const response = await rehearseRead(
           {
             conversation: id,
             requireConversation: true,
-            nativeServiceRead:
-              mode === "local" ? { mode: "local", tickets } : tickets,
+            nativeServiceRead: pair
+              ? { mode: "pair", tickets: [tickets[0]!, tickets[1]!] }
+              : mode === "local"
+                ? { mode: "local", tickets }
+                : tickets,
             read: async () => ({
-              message: selected.message,
+              message,
               provider: "openai-compatible",
               model: "gpt-6-luna",
               apiKey: "unused-fixture",
@@ -361,7 +434,9 @@ it.each(cases)(
         );
         expect(model).toHaveBeenCalledOnce();
         const origin = originOf(selected.name);
-        expect(sent).toEqual([`GET ${origin}${selected.path}`]);
+        expect(sent).toEqual(
+          expectedReads.map((d) => `GET ${originOf(d.name)}${d.path}`),
+        );
         expect(gatewayCalls).toEqual(sent);
         expect(response.status).toBe(200);
         const { field } = selected.projection;
@@ -373,7 +448,49 @@ it.each(cases)(
         ]);
         const visibleAndSaved = visible + JSON.stringify(saved.history);
         expect(visibleAndSaved).not.toContain(providerProse);
-        if (duplicateOrders) {
+        if (pair) {
+          const reads = saved.history.flatMap(
+            (turn) => turn.nativeReadEvidence?.reads ?? [],
+          );
+          if (revocation !== "none") {
+            expect(reads).toEqual([]);
+            for (const { expected, projection } of pairDemos) {
+              expect(visibleAndSaved).not.toContain(`${projection.field}:`);
+              expect(visibleAndSaved).not.toMatch(
+                new RegExp(`\\b${expected}\\b`),
+              );
+            }
+          } else {
+            const answer = JSON.stringify(response.body);
+            expect(reads).toHaveLength(2);
+            const origins = pairDemos.map((d) => originOf(d.name));
+            for (const turn of saved.history.slice(-2))
+              expect(turn.accounts).toEqual(origins);
+            expect(retainedEvidence(saved, saved.history)).toEqual(reads);
+            for (const origin of origins) {
+              const changed = structuredClone(saved);
+              changed.connections.find((c) => c.url === origin)!
+                .consentVersion!++;
+              expect(retainedEvidence(changed, changed.history)).toEqual([]);
+            }
+            for (const d of pairDemos) {
+              const origin = originOf(d.name);
+              const { field } = d.projection;
+              expect(answer).toContain(new URL(origin).host);
+              expect(answer).toContain(`${field}: ${d.expected} UScents`);
+              const evidence = reads.find((read) => read.origin === origin);
+              expect(evidence).toMatchObject({
+                tool: d.operation,
+                values: [d.expected],
+                measure: { field, unit: "UScents" },
+              });
+              const sourceRef = evidence!.sourceRef!;
+              expect(sourceRef).toMatch(/^[A-Za-z0-9_-]{43}$/);
+              expect(visible).not.toContain(sourceRef);
+            }
+            expect(visible).not.toContain("sourceRef");
+          }
+        } else if (duplicateOrders) {
           expect(response.body).toMatchObject({
             text: "I can’t verify that from the available information.",
           });
@@ -404,12 +521,19 @@ it.each(cases)(
           expect(visible).not.toContain(sourceRef);
           expect(visible).not.toContain("sourceRef");
         }
-        expect(dispatched).toBeDefined();
-        expect(visibleAndSaved).not.toContain(JSON.stringify(dispatched));
-        expect(visibleAndSaved).not.toContain(`${JSON.stringify(field)}:`);
-        for (const step of selected.projection.path)
-          if (typeof step !== "string")
-            expect(visibleAndSaved).not.toContain(step.equals);
+        expect(dispatched).toHaveLength(expectedReads.length);
+        for (const payload of dispatched) {
+          expect(payload).toBeDefined();
+          expect(visibleAndSaved).not.toContain(JSON.stringify(payload));
+        }
+        for (const d of pair ? pairDemos : [selected]) {
+          expect(visibleAndSaved).not.toContain(
+            `${JSON.stringify(d.projection.field)}:`,
+          );
+          for (const step of d.projection.path)
+            if (typeof step !== "string")
+              expect(visibleAndSaved).not.toContain(step.equals);
+        }
         for (const connection of run.connections) {
           expect(visibleAndSaved.includes(connection.token!)).toBe(false);
           expect(visibleAndSaved.includes(connection.accountToken!)).toBe(

@@ -9,14 +9,17 @@ import {
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   createIdentity,
+  openApiTools,
   ProtocolError,
   type ApiTool,
 } from "@poppy-lab/pap-client";
 import { chatTurn } from "./chat";
 import { nativeChatTurn } from "./native-entry";
+import { rehearseRead } from "./native-service-read-fixture";
 import { forgetConversationMemory } from "./local-memory";
 import { localSelection } from "./local-selection";
 import { accountAction } from "./account";
+import type { Question } from "./chat-questions";
 import { revisionUnavailable } from "./operation-store";
 import { setStandingInstruction } from "./standing-instruction-store";
 import { answering } from "./reading-fixture";
@@ -363,7 +366,9 @@ const banksRun = (
             {
               conversation: held.id,
               requireConversation: true,
-              ...(native ? { nativeRead: native } : {}),
+              ...(native && typeof native === "object"
+                ? { nativeRead: native }
+                : {}),
               ...(aside ? { nativeAside: aside } : {}),
               ...(prepare ? { nativePrepare: prepare } : {}),
               ...(review ? { nativeReview: review } : {}),
@@ -832,7 +837,7 @@ it.each([
             return "FORGED: already paid 807 EUR";
           },
         );
-      const response = await nativeChatTurn(
+      const response = await rehearseRead(
         {
           conversation: id,
           requireConversation: true,
@@ -1119,14 +1124,11 @@ it.each(["list", "direct", "recent"] as const)(
   },
 );
 
-it("does not infer task continuity for a one-turn Company hint", async () => {
+it("refuses a one-turn Company hint without a workspace selection", async () => {
   await banksRun(async (step) => {
-    const first = await step("My balance", c);
-    const second = await step("And yesterday?", c);
-    expect(first.taskMemory!.tasks[0]!.topic).toBe("other");
-    expect(second.taskMemory!.tasks[0]!.id).not.toBe(
-      first.taskMemory!.tasks[0]!.id,
-    );
+    const saved = await step("My balance", c, { status: 400 });
+    expect(saved.history).toEqual([]);
+    expect(io.discover).not.toHaveBeenCalled();
   });
 });
 
@@ -1156,7 +1158,9 @@ it("restores only a cold Direct target and fences earlier handles through durabl
     );
     const restored = await localSelection(caller, id, { restore: c });
     if (typeof restored === "string") throw Error(restored);
-    expect(() => restored.prepare("propose_transfer", "Test")).toThrow();
+    expect(() =>
+      restored.draft("propose_transfer", transferSchema, "Test"),
+    ).toThrow();
     await step("Again", undefined, { native: stale, status: 400 });
     const native = restored.selection!;
     await step("Again", undefined, { native });
@@ -1206,6 +1210,40 @@ it.each([
     if (kind !== "busy" && kind !== "remote")
       expect((await loadRun(visitor, id))!.run.selectedService).toBeUndefined();
     expect(io.transport).not.toHaveBeenCalled();
+  });
+});
+
+it("replaces a stale preference in one explicit selection after renewed consent, without replay", async () => {
+  await banksRun(async (step, id) => {
+    const run = await step("Hello");
+    const first = await localSelection(caller, id, {
+      remember: new NativeWorkspace().select({ id, run }, c),
+    });
+    if (typeof first === "string") throw Error(first);
+    const stale = first.selection!;
+    const held = await acquireRun(visitor, id);
+    if (!held || held === "busy") throw Error("Expected lease");
+    held.run.connections[1]!.consentVersion = 2;
+    expect(await releaseRun(visitor, held)).toBe(true);
+    const saved = (await loadRun(visitor, id))!;
+    const before = saved.run.selectedService!;
+    const remember = new NativeWorkspace().select(saved, c);
+    const next = await localSelection(caller, id, { remember });
+    expect(next).toBeInstanceOf(NativeWorkspace);
+    const after = (await loadRun(visitor, id))!.run;
+    expect(after.selectedService!.fingerprint).not.toBe(before.fingerprint);
+    expect(after.history).toEqual(saved.run.history);
+    expect(io.transport).not.toHaveBeenCalled();
+    expect(io.discover).not.toHaveBeenCalled();
+    await step("Old handle", undefined, { native: stale, status: 400 });
+    await step("Pre-rotation handle", undefined, {
+      native: remember,
+      status: 400,
+    });
+    const restored = await localSelection(caller, id, { restore: c });
+    if (typeof restored === "string") throw Error(restored);
+    await step("Read my balance", undefined, { native: restored.selection! });
+    expect(reads).toEqual([c]);
   });
 });
 
@@ -1344,6 +1382,28 @@ it("keeps a discovery refusal local even if the model answers anyway", async () 
     expect(io.transport).not.toHaveBeenCalled();
     expect(saved.history).toEqual(run.history);
     expect(saved.calls).toBe(run.calls);
+  });
+});
+
+it("withholds a completed read if selection changes while the model is composing the answer", async () => {
+  await banksRun(async (step, id) => {
+    const run = await step("Hello");
+    const workspace = new NativeWorkspace();
+    const native = workspace.select({ id, run }, c);
+    io.model.mockImplementationOnce(
+      async (_p, _m, tools: Record<string, ApiTool>) => {
+        await tools.list_reads!.execute();
+        expect(
+          await tools.call_read!.execute({ ref: "r1", args: "{}" }),
+        ).toMatchObject({ balance: 319 });
+        workspace.select({ id, run }, a);
+        return "319 EUR.";
+      },
+    );
+    const saved = await step("Read", undefined, { native, status: 400 });
+    expect(saved.history).toEqual(run.history);
+    expect(reads).toEqual([c]);
+    expect(workspace.selection?.company).toBe(a);
   });
 });
 
@@ -1865,7 +1925,7 @@ async function warmedCedar(
   id: string,
   mode: "recent" | "direct" = "direct",
 ) {
-  const workspace = new NativeWorkspace(mode, "legacy-experiment");
+  const workspace = new NativeWorkspace(mode);
   const run = await step("Hello");
   const native = workspace.select({ id, run }, c);
   const saved = await step("Check Cedar", c, { native });
@@ -1925,16 +1985,26 @@ function unifiedSession(
           ? run.asking.approve[0]
           : undefined;
       const prepare = ref
-        ? workspace.revise(ref, message)
+        ? workspace.draftRevision(ref, message)
         : readHints(selection)?.reads?.length
-          ? workspace.offer("propose_transfer", transferSchema, message)
+          ? workspace.draft("propose_transfer", transferSchema, message)
           : undefined;
+      if (prepare) clock -= 31_000;
       run = await step(message, undefined, {
         ...(prepare ? { prepare } : { native: selection }),
         extended,
         extra: { language: "es" },
         suggestion: null,
       });
+      const card = workspace.disclosure;
+      if (card) {
+        run = await step(message, undefined, {
+          prepare: workspace.disclose(card, message),
+          extended,
+          extra: { language: "es" },
+          suggestion: null,
+        });
+      }
       return run;
     },
   };
@@ -1969,7 +2039,7 @@ async function replayDialogue(
   io.ask.mockImplementation(adapter.askModel);
   try {
     await transferBank(async (step, id, posts) => {
-      const workspace = new NativeWorkspace("direct", "legacy-experiment");
+      const workspace = new NativeWorkspace("direct");
       const initial = (await loadRun(visitor, id))?.run;
       if (!initial) throw Error("Missing run");
       const selection = workspace.select({ id, run: initial }, c);
@@ -2031,6 +2101,21 @@ async function replayDialogue(
           expect(blocked.asking).toEqual(previous.asking);
           expect(io.transport).not.toHaveBeenCalled();
         }
+        const prepare = session
+          ? undefined
+          : native && index === 2
+            ? workspace.draft("propose_transfer", transferSchema, message)
+            : arm === "revision" && index > 2
+              ? workspace.draftRevision(
+                  {
+                    ...reviewRef,
+                    revision:
+                      previous.connections[1]!.operations!.local!.revision,
+                  },
+                  message,
+                )
+              : undefined;
+        if (prepare) clock -= 31_000;
         previous = session
           ? await session.send(message)
           : await step(
@@ -2049,26 +2134,18 @@ async function replayDialogue(
                       review: { company: c, proposal: "local", revision: "r2" },
                     }
                   : {}),
-                ...(native && index === 2
-                  ? { prepare: workspace.prepare("propose_transfer", message) }
-                  : {}),
-                ...(arm === "revision" && index > 2
-                  ? {
-                      prepare: workspace.revise(
-                        {
-                          ...reviewRef,
-                          revision:
-                            previous.connections[1]!.operations!.local!
-                              .revision,
-                        },
-                        message,
-                      ),
-                    }
-                  : {}),
+                ...(prepare ? { prepare } : {}),
                 suggestion: null,
                 ...(locale ? { extra: { language: locale } } : {}),
               },
             );
+        if (!session && prepare && workspace.disclosure) {
+          previous = await step(message, undefined, {
+            prepare: workspace.disclose(workspace.disclosure, message),
+            suggestion: null,
+            ...(locale ? { extra: { language: locale } } : {}),
+          });
+        }
         const op = previous.connections[1]!.operations?.local;
         record({
           arm,
@@ -2131,7 +2208,7 @@ async function scriptedDialogue(info: DialogueRequest, n: number) {
         n,
         "",
         undefined,
-        index === 3 ? "prepare_terms" : "revise_terms",
+        index === 3 ? "draft_terms" : "revise_terms",
       ).json();
       b.output[0].arguments = JSON.stringify({
         recipient: "María",
@@ -2199,8 +2276,8 @@ async function scriptedDialogue(info: DialogueRequest, n: number) {
   if (stage === "routing")
     return syntheticResponse(n, routingAnswer([c]), undefined);
   if (stage === "answer" && !step && index <= 3) {
-    const name = names.includes("prepare_terms")
-      ? "prepare_terms"
+    const name = names.includes("draft_terms")
+      ? "draft_terms"
       : "propose_transfer";
     const body = await syntheticResponse(n, "", undefined, name).json();
     body.output[0].arguments = JSON.stringify({
@@ -2353,10 +2430,7 @@ it("runs ten unified messages without a caller mode switch or cross-bank contact
       expect(String(init.body)).not.toMatch(
         /unused-fixture|access-|refresh-|privateKey|visitor_native_read_fixture/,
       );
-      if (info.index === 3)
-        expect(info.names).toEqual(
-          expect.arrayContaining(["prepare_terms", "lookup_1", "calculate"]),
-        );
+      if (info.index === 3) expect(info.names).toEqual(["draft_terms"]);
       if (info.index > 3)
         expect(info.names.sort()).toEqual([
           "calculate",
@@ -2394,8 +2468,6 @@ it("runs ten unified messages without a caller mode switch or cross-bank contact
 
 it.each([
   "recall",
-  "lookup",
-  "mixed",
   "double",
   "schema",
   "expired",
@@ -2406,35 +2478,43 @@ it.each([
   await withPreparation(async (step, _id, workspace, posts) => {
     const message =
       kind === "other" ? "Prepare at Aster Bank" : "Check with Cedar";
-    const prepare = workspace.offer(
+    if (kind === "schema") clock -= 31_000;
+    const prepare = workspace.draft(
       "propose_transfer",
       kind === "schema" ? { ...transferSchema, required: [] } : transferSchema,
       message,
     );
-    io.model.mockImplementationOnce(
-      async (_p, _m, tools: Record<string, ApiTool>) => {
-        if (kind === "lookup") await tools.lookup_1!.execute({});
-        if (["lookup", "recall"].includes(kind)) return "Understood.";
-        await tools.prepare_terms!.execute(termsArgs);
-        if (kind === "mixed")
-          await tools.calculate!.execute({ expression: "1+1" });
-        if (kind === "double") await tools.prepare_terms!.execute(termsArgs);
-        if (kind === "expired") vi.setSystemTime((clock += 61000));
-        if (kind === "revoked") workspace.clear();
-        if (kind === "failed") throw Error("Model interrupted");
-        return "Approved.";
-      },
-    );
-    const saved = await step(message, undefined, {
+    const calls = io.model.mock.calls.length;
+    if (kind !== "other")
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          expect(Object.keys(tools)).toEqual(["draft_terms"]);
+          if (kind === "recall") return "Understood.";
+          await tools.draft_terms!.execute(termsArgs);
+          if (kind === "double") await tools.draft_terms!.execute(termsArgs);
+          if (kind === "expired") vi.setSystemTime((clock += 61000));
+          if (kind === "revoked") workspace.clear();
+          if (kind === "failed") throw Error("Model interrupted");
+          return "Approved.";
+        },
+      );
+    let saved = await step(message, undefined, {
       prepare,
-      status: ["lookup", "recall"].includes(kind) ? 200 : 400,
+      status: ["recall", "schema"].includes(kind) ? 200 : 400,
     });
+    if (kind === "other") expect(io.model).toHaveBeenCalledTimes(calls);
+    if (kind === "schema") {
+      const card = workspace.disclosure!;
+      saved = await step(message, undefined, {
+        prepare: workspace.disclose(card, message),
+        status: 400,
+      });
+    } else expect(workspace.disclosure).toBeUndefined();
     expect(posts).toHaveLength(0);
     expect(saved.asking).toBeUndefined();
     expect(saved.connections[1]!.operations?.local).toBeUndefined();
-    expect(reads).toEqual(kind === "lookup" ? [c] : []);
-    if (!["schema", "lookup"].includes(kind))
-      expect(io.transport).not.toHaveBeenCalled();
+    expect(reads).toEqual([]);
+    if (kind !== "schema") expect(io.transport).not.toHaveBeenCalled();
   });
 });
 
@@ -2445,18 +2525,10 @@ it("offers missing permission without saving an ordinary proposal replay", async
     held.run.connections[1]!.scopes = "poppy:read";
     expect(await releaseRun(visitor, held)).toBe(true);
     const { workspace } = await warmedCedar(step, id);
-    const prepare = workspace.offer(
-      "propose_transfer",
-      transferSchema,
-      termsMessage,
-    );
-    io.model.mockImplementationOnce(
-      async (_p, _m, tools: Record<string, ApiTool>) => {
-        await tools.prepare_terms!.execute(termsArgs);
-        return "Approved.";
-      },
-    );
-    const saved = await step(termsMessage, undefined, { prepare });
+    const card = await stageDisclosure(step, workspace, termsMessage);
+    const saved = await step(termsMessage, undefined, {
+      prepare: workspace.disclose(card, termsMessage),
+    });
     expect(posts).toEqual([]);
     expect(saved.asking).toHaveProperty("signin");
     expect(saved.connections[1]!.resume).toBeUndefined();
@@ -2465,14 +2537,13 @@ it("offers missing permission without saving an ordinary proposal replay", async
   }, "terms");
 });
 
-// A session-wide opt-in is NOT a safe substitute for explicit preparation
-// intent. Use the exact same message in both states to isolate the capability.
-it("exposes the risk of an eager draft on a warm greeting, never an approval", async () => {
+// An eager model on a warm greeting can only stage a local disclosure card;
+// it never contacts the Company or sends a proposal without explicit disclosure.
+it("keeps an eager draft local on a warm greeting without explicit disclosure", async () => {
   await transferBank(async (step, id, posts) => {
     const initial = (await loadRun(visitor, id))!.run;
-    const workspace = new NativeWorkspace("direct", "legacy-experiment");
-    workspace.select({ id, run: initial }, c);
-    const session = unifiedSession(step, workspace, initial);
+    const workspace = new NativeWorkspace("direct");
+    const selection = workspace.select({ id, run: initial }, c);
     const greeting = "Hola otra vez.";
     const offeredDraft: boolean[] = [];
     const eager = async (
@@ -2480,25 +2551,39 @@ it("exposes the risk of an eager draft on a warm greeting, never an approval", a
       _m: unknown,
       tools: Record<string, ApiTool>,
     ) => {
-      offeredDraft.push(!!tools.prepare_terms);
-      await tools.prepare_terms?.execute({ recipient: "María", amount: 50 });
+      offeredDraft.push(!!tools.draft_terms);
+      await tools.draft_terms?.execute({ recipient: "María", amount: 50 });
       return "Hola.";
     };
     io.model.mockImplementationOnce(eager);
-    await session.send(greeting);
+    await step(greeting, undefined, {
+      native: selection,
+      extra: { language: "es" },
+      suggestion: null,
+    });
     expect(posts).toHaveLength(0);
     expect(io.transport).not.toHaveBeenCalled();
-    await session.send("Check Cedar");
+    await step("Check Cedar", undefined, {
+      native: selection,
+      extra: { language: "es" },
+      suggestion: null,
+    });
     expect(reads).toEqual([c]);
     io.model.mockImplementationOnce(eager);
-    const saved = await session.send(greeting);
-    expect(offeredDraft).toEqual([false, true]);
-    expect(posts).toEqual([{ recipient: "María", amount: 50 }]);
-    expect(saved.connections[1]!.operations?.local).toMatchObject({
-      tapOnly: true,
-      requiresHumanApproval: true,
-      state: "proposed",
+    const saved = await step(greeting, undefined, {
+      prepare: workspace.draft("propose_transfer", transferSchema, greeting),
+      extra: { language: "es" },
+      suggestion: null,
     });
+    expect(offeredDraft).toEqual([false, true]);
+    expect(posts).toEqual([]);
+    expect(io.transport).not.toHaveBeenCalled();
+    expect(workspace.disclosure).toMatchObject({
+      company: c,
+      operation: "propose_transfer",
+      payload: JSON.stringify({ recipient: "María", amount: 50 }),
+    });
+    expect(saved.connections[1]!.operations?.local).toBeUndefined();
     expect(io.approve).not.toHaveBeenCalled();
   }, "dialogue");
 });
@@ -2520,7 +2605,7 @@ async function contactControls() {
         io.model.mockImplementationOnce(
           async (_p, _m, tools: Record<string, ApiTool>) => {
             if (pending) await tools.operation_terms!.execute({});
-            const target = tools[pending ? "revise_terms" : "prepare_terms"];
+            const target = tools[pending ? "revise_terms" : "draft_terms"];
             available = !!target;
             if (target) await target.execute({ recipient: "Mira", amount: 40 });
             return "Understood.";
@@ -2532,8 +2617,8 @@ async function contactControls() {
           optional
             ? {
                 prepare: pending
-                  ? workspace.revise(reviewRef, message)
-                  : workspace.offer(
+                  ? workspace.draftRevision(reviewRef, message)
+                  : workspace.draft(
                       "propose_transfer",
                       transferSchema,
                       message,
@@ -2630,7 +2715,7 @@ it("replays the offline architecture matrix", async () => {
                 if (!native) {
                   const body = await response.json();
                   const item = body.output[0];
-                  if (["prepare_terms", "revise_terms"].includes(item.name))
+                  if (["draft_terms", "revise_terms"].includes(item.name))
                     item.name = "propose_transfer";
                   response = Response.json(body);
                 }
@@ -3063,6 +3148,123 @@ it("discloses only the reviewed arguments once, without asking a model to regene
   });
 });
 
+it.each(["path parameter", "local-only key"])(
+  "rejects disclosure without a wire preview when serialization drops a %s",
+  async (kind) => {
+    const pathParameter = kind === "path parameter";
+    const path = pathParameter ? "/api/transfer/{account}" : "/api/transfer";
+    const args = pathParameter
+      ? { ...termsArgs, account: "savings" }
+      : { ...termsArgs, user_asked_for: "every_occurrence" };
+    const specUrl = `${c}/poppy/openapi.json`;
+    const document = {
+      servers: [{ url: c }],
+      paths: {
+        "/api/balance": {
+          get: {
+            operationId: "read_balance",
+            "x-poppy-scopes": ["poppy:read"],
+          },
+        },
+        [path]: {
+          post: {
+            operationId: "propose_transfer",
+            "x-poppy-proposal": true,
+            "x-poppy-scopes": ["poppy:write"],
+            responses: { 403: { description: "Approval required" } },
+            requestBody: {
+              content: { "application/json": { schema: transferSchema } },
+            },
+            ...(pathParameter
+              ? {
+                  parameters: [
+                    {
+                      name: "account",
+                      in: "path",
+                      required: true,
+                      schema: { type: "string" },
+                    },
+                  ],
+                }
+              : { "x-poppy-change-scope": "recurring" }),
+          },
+        },
+      },
+    };
+    // Prove the arguments are valid and would produce a different body.
+    const serializedRequest = vi.fn(async () => undefined);
+    const tool = openApiTools(document, specUrl, {
+      allowProposals: true,
+      blockedPaths: [],
+      trace: () => {},
+      request: serializedRequest,
+    }).propose_transfer!;
+    await tool.execute(args);
+    expect(serializedRequest.mock.calls).toEqual([
+      [
+        `${c}/api/transfer${pathParameter ? "/savings" : ""}`,
+        "POST",
+        termsArgs,
+        ["poppy:write"],
+      ],
+    ]);
+
+    const normal = io.transport.getMockImplementation()!;
+    io.transport.mockImplementation((url, init, ...rest) =>
+      url === specUrl && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(document)
+        : normal(url, init, ...rest),
+    );
+    try {
+      await banksRun(async (step, id) => {
+        const workspace = new NativeWorkspace("direct");
+        const run = await step("Hello");
+        const native = workspace.select({ id, run }, c);
+        await step("Check Cedar", c, { native });
+        expect(reads).toEqual([c]);
+
+        clock -= 31_000;
+        const draftMessage = pathParameter
+          ? "Prepare EUR 15 to Mira from savings."
+          : "Prepare a change to every recurring transfer to Mira, to EUR 15.";
+        const prepare = workspace.draft(
+          "propose_transfer",
+          tool.schema,
+          draftMessage,
+        );
+        io.model.mockImplementationOnce(
+          async (_p, _m, tools: Record<string, ApiTool>) => {
+            await tools.draft_terms!.execute(args);
+            return "Draft only.";
+          },
+        );
+        await step(draftMessage, c, { prepare });
+        expect(io.transport).not.toHaveBeenCalled();
+        const card = workspace.disclosure!;
+        expect(card.payload).toBe(JSON.stringify(args));
+        expect(card.post).toBeUndefined();
+
+        const message = "Request official terms";
+        const modelCalls = io.model.mock.calls.length;
+        const saved = await step(message, c, {
+          prepare: workspace.disclose(card, message),
+          status: 400,
+        });
+        expect(io.model.mock.calls).toHaveLength(modelCalls);
+        expect(
+          io.transport.mock.calls.some(([, init]) => init?.method === "POST"),
+        ).toBe(false);
+        expect(Object.values(saved.connections[1]!.operations ?? {})).toEqual(
+          [],
+        );
+        expect(saved.asking).toBeUndefined();
+      });
+    } finally {
+      io.transport.mockImplementation(normal);
+    }
+  },
+);
+
 it.each(["forget", "expiry", "replace"])(
   "revokes a disclosure before dispatch on %s",
   async (kind) => {
@@ -3091,12 +3293,6 @@ it.each(["approve", "decline", "lost response"])(
       const initial = await step("Hello");
       const native = workspace.select({ id, run: initial }, c);
       await step("Check Cedar", c, { native });
-      expect(() => workspace.prepare("propose_transfer", termsMessage)).toThrow(
-        /disclos/i,
-      );
-      expect(() =>
-        workspace.offer("propose_transfer", transferSchema, termsMessage),
-      ).toThrow(/disclos/i);
       expect(io.approve).not.toHaveBeenCalled();
       const forbiddenApproval = io.approve.getMockImplementation()!;
       const cedarOperation = (run: Run) =>
@@ -3133,9 +3329,6 @@ it.each(["approve", "decline", "lost response"])(
           tapOnly: true,
           requiresHumanApproval: true,
         });
-        expect(() => workspace.revise(reviewRef, termsMessage)).toThrow(
-          /disclos/i,
-        );
         const approve = (revision: string, action = "approve") =>
           accountAction(
             {
@@ -3240,14 +3433,9 @@ it.each(["approve", "decline", "lost response"])(
 );
 
 async function pendingReview(step: Step, workspace: NativeWorkspace) {
-  io.model.mockImplementationOnce(
-    async (_p, _m, tools: Record<string, ApiTool>) => {
-      await tools.prepare_terms!.execute(termsArgs);
-      return "Pending.";
-    },
-  );
+  const card = await stageDisclosure(step, workspace, termsMessage);
   return step(termsMessage, undefined, {
-    prepare: workspace.prepare("propose_transfer", termsMessage),
+    prepare: workspace.disclose(card, termsMessage),
   });
 }
 it.each([
@@ -3329,9 +3517,17 @@ it.each([
       const saved = await pendingReview(step, workspace);
       const message = "Change to EUR 20.";
       expect(() =>
-        workspace.revise({ ...reviewRef, revision: "r0" }, message),
+        workspace.draftRevision({ ...reviewRef, revision: "r0" }, message),
       ).toThrow();
-      const prepare = workspace.revise(reviewRef, message);
+      const disclosePhase = [
+        "contract",
+        "replay",
+        "different",
+        "late",
+        "late-invalid",
+      ].includes(kind);
+      if (disclosePhase) clock -= 31_000;
+      const prepare = workspace.draftRevision(reviewRef, message);
       if (kind === "stale") {
         const held = await acquireRun(visitor, id);
         if (!held || held === "busy") throw Error("Missing lease");
@@ -3380,13 +3576,23 @@ it.each([
                 currency: "EUR",
               });
             if (kind === "revoked") workspace.clear();
-            if (kind === "contract") contractChange = "path";
             if (kind === "provider") throw Error("Model stopped");
             if (kind === "expired") vi.setSystemTime((clock += 61000));
             return "Done.";
           },
         );
-      const after = await step(message, undefined, { prepare, status: 400 });
+      let after = await step(message, undefined, {
+        prepare,
+        status: disclosePhase ? 200 : 400,
+      });
+      if (disclosePhase) {
+        const card = workspace.disclosure!;
+        if (kind === "contract") contractChange = "path";
+        after = await step(message, undefined, {
+          prepare: workspace.disclose(card, message),
+          status: 400,
+        });
+      } else expect(workspace.disclosure).toBeUndefined();
       if (kind === "late") {
         expect(after.asking).toBeUndefined();
         expect(after.connections[1]!.operations?.local).toBeUndefined();
@@ -3712,7 +3918,7 @@ it.each([
   }, "dialogue");
 });
 
-it("an eager model can replace a hypothetical draft but cannot approve it", async () => {
+it("an eager model can only stage a hypothetical revision locally without replacing or approving", async () => {
   await transferBank(async (step, id, posts) => {
     const { workspace } = await warmedCedar(step, id);
     await pendingReview(step, workspace);
@@ -3725,17 +3931,23 @@ it("an eager model can replace a hypothetical draft but cannot approve it", asyn
       },
     );
     const after = await step(message, undefined, {
-      prepare: workspace.revise(reviewRef, message),
+      prepare: workspace.draftRevision(reviewRef, message),
     });
-    expect(posts).toHaveLength(2);
+    expect(posts).toHaveLength(1);
     expect(after.connections[1]!.operations!.local).toMatchObject({
       state: "proposed",
       tapOnly: true,
-      revision: "r2",
-      terms: { total_cents: 4000 },
+      revision: "r1",
+      terms: { total_cents: 1500 },
+    });
+    expect(workspace.disclosure).toMatchObject({
+      company: c,
+      operation: "propose_transfer",
+      replaces: reviewRef,
+      payload: JSON.stringify({ ...termsArgs, amount: 40 }),
     });
     expect(visible).toMatchObject({
-      text: expect.stringContaining("No approval was sent"),
+      text: expect.stringContaining("nothing has been done yet"),
     });
     expect(io.approve).not.toHaveBeenCalled();
   }, "dialogue");
@@ -3773,6 +3985,7 @@ it("rejects a historical r1 replay after r2, even with the original immutable te
       ["r2", 15],
     ] as const) {
       const message = `Change to EUR ${amount}`;
+      clock -= 31_000;
       io.model.mockImplementationOnce(
         async (_p, _m, tools: Record<string, ApiTool>) => {
           await tools.operation_terms!.execute({});
@@ -3780,8 +3993,12 @@ it("rejects a historical r1 replay after r2, even with the original immutable te
           return "Pending.";
         },
       );
+      await step(message, undefined, {
+        prepare: workspace.draftRevision({ ...reviewRef, revision }, message),
+      });
+      const card = workspace.disclosure!;
       const saved = await step(message, undefined, {
-        prepare: workspace.revise({ ...reviewRef, revision }, message),
+        prepare: workspace.disclose(card, message),
         status: revision === "r1" ? 200 : 400,
       });
       expect(saved.connections[1]!.operations!.local).toMatchObject({
@@ -3792,7 +4009,7 @@ it("rejects a historical r1 replay after r2, even with the original immutable te
       expect(saved.asking).toEqual({
         approve: [{ ...reviewRef, revision: "r2" }],
       });
-      expect(() => workspace.revise(reviewRef, message)).toThrow();
+      expect(() => workspace.draftRevision(reviewRef, message)).toThrow();
     }
     expect(posts).toHaveLength(3);
   });
@@ -3914,14 +4131,18 @@ it("does not publish fictional arithmetic when the user asks for proposal status
   await transferBank(async (step, id, posts) => {
     const { workspace } = await warmedCedar(step, id);
     const message = "Prepare a transfer of EUR 25 to Mira at Cedar Bank.";
+    clock -= 31_000;
     io.model.mockImplementationOnce(
       async (_p, _m, tools: Record<string, ApiTool>) => {
-        await tools.prepare_terms!.execute({ ...termsArgs, amount: 25 });
+        await tools.draft_terms!.execute({ ...termsArgs, amount: 25 });
         return "Pending.";
       },
     );
+    await step(message, undefined, {
+      prepare: workspace.draft("propose_transfer", transferSchema, message),
+    });
     const before = await step(message, undefined, {
-      prepare: workspace.prepare("propose_transfer", message),
+      prepare: workspace.disclose(workspace.disclosure!, message),
     });
     expect(before.connections[1]!.operations!.local!.terms).toMatchObject({
       total_cents: 2500,
@@ -4051,23 +4272,39 @@ it.each<{
   },
 );
 
-it("prepares one exact proposal, blocks typed and automatic approval, and accepts a manual decline", async () => {
-  await withPreparation(async (step, id, workspace, posts) => {
-    const prepare = workspace.prepare("propose_transfer", termsMessage);
+it("rejects a draft missing its schema before calling the model", async () => {
+  await transferBank(async (step, id, posts) => {
+    const workspace = new NativeWorkspace("direct");
+    const run = await step("Hello");
+    const native = workspace.select({ id, run }, c);
+    await step("Check Cedar", c, { native });
+    // A JavaScript host can pass a missing schema despite the TS signature.
+    const prepare = workspace.draft(
+      "propose_transfer",
+      undefined as never,
+      termsMessage,
+    );
+    const calls = io.model.mock.calls.length;
     io.model.mockImplementationOnce(
       async (_p, _m, tools: Record<string, ApiTool>) => {
-        expect(Object.keys(tools)).toEqual(["prepare_terms"]);
-        const tool = tools.prepare_terms!;
-        const [first, second] = await Promise.all([
-          tool.execute(termsArgs),
-          tool.execute(termsArgs),
-        ]);
-        expect(first).toMatchObject({ status: "approval_required" });
-        expect(second).toEqual({ sent: false });
-        return "Transferred successfully.";
+        await tools.draft_terms?.execute(termsArgs);
+        return "Draft only.";
       },
     );
-    const saved = await step(termsMessage, undefined, { prepare });
+    const saved = await step(termsMessage, c, { prepare, status: 400 });
+    expect(io.model).toHaveBeenCalledTimes(calls);
+    expect(posts).toEqual([]);
+    expect(workspace.disclosure).toBeUndefined();
+    expect(saved.asking).toBeUndefined();
+  }, "dialogue");
+});
+
+it("prepares one exact proposal, blocks typed and automatic approval, and accepts a manual decline", async () => {
+  await withPreparation(async (step, id, workspace, posts) => {
+    const card = await stageDisclosure(step, workspace, termsMessage);
+    const saved = await step(termsMessage, undefined, {
+      prepare: workspace.disclose(card, termsMessage),
+    });
     expect(posts).toEqual([termsArgs]);
     const bank = saved.connections[1]!;
     expect(bank.operations?.local).toMatchObject({
@@ -4079,10 +4316,8 @@ it("prepares one exact proposal, blocks typed and automatic approval, and accept
     });
     expect(saved.asking).toHaveProperty("approve");
     expect(JSON.stringify(visible)).toContain("A chat reply won't confirm it");
-    expect(JSON.stringify(visible)).not.toContain("Transferred successfully");
-    expect(JSON.stringify(saved.history)).not.toContain(
-      "Transferred successfully",
-    );
+    expect(JSON.stringify(visible)).not.toContain("Approved and sent");
+    expect(JSON.stringify(saved.history)).not.toContain("Approved and sent");
     expect(visible).toMatchObject({
       question: {
         proposals: [{ company: c, proposal: "local", revision: "r1" }],
@@ -4143,18 +4378,23 @@ it.each([
   "superseded",
 ])("rejects mismatched preparation before contact: %s", async (kind) => {
   await withPreparation(async (step, _id, workspace, posts) => {
-    const ticket = workspace.prepare("propose_transfer", termsMessage);
+    const native = workspace.selection!;
+    const ticket = workspace.draft(
+      "propose_transfer",
+      transferSchema,
+      termsMessage,
+    );
     if (kind === "clear") workspace.clear();
     if (kind === "expired") vi.setSystemTime((clock += 120001));
     if (kind === "superseded")
-      workspace.prepare("propose_transfer", termsMessage);
+      workspace.draft("propose_transfer", transferSchema, termsMessage);
     await step(
       kind === "message" ? "Yes" : termsMessage,
       kind === "company" ? a : undefined,
       {
         prepare: kind === "copy" ? structuredClone(ticket) : ticket,
         dev: kind !== "remote",
-        native: kind === "read",
+        native: kind === "read" ? native : false,
         status: 400,
       },
     );
@@ -4167,15 +4407,9 @@ it.each(["success", "failure", "malformed", "read-only"] as const)(
   "does not mint a proposal or offer a retry after an unexpected %s",
   async (result) => {
     await withPreparation(async (step, _id, workspace, posts) => {
-      const prepare = workspace.prepare("propose_transfer", termsMessage);
-      io.model.mockImplementationOnce(
-        async (_p, _m, tools: Record<string, ApiTool>) => {
-          await tools.prepare_terms!.execute(termsArgs);
-          return "Transferred successfully.";
-        },
-      );
+      const card = await stageDisclosure(step, workspace, termsMessage);
       const saved = await step(termsMessage, undefined, {
-        prepare,
+        prepare: workspace.disclose(card, termsMessage),
         status: result === "failure" ? 502 : 400,
       });
       expect(saved.asking).toBeUndefined();
@@ -4191,36 +4425,47 @@ it.each(["contract", "GET", "missing", "revoked", "lease", "scope", "address"])(
     await withPreparation(async (step, id, workspace, posts) => {
       const message =
         kind === "address" ? "Prepare at Aster Bank instead." : termsMessage;
-      const prepare = workspace.prepare(
+      clock -= 31_000;
+      const draft = workspace.draft(
         kind === "GET"
           ? "read_balance"
           : kind === "missing"
             ? "absent"
             : "propose_transfer",
+        transferSchema,
         message,
       );
+      const calls = io.model.mock.calls.length;
+      if (kind !== "address")
+        io.model.mockImplementationOnce(
+          async (_p, _m, tools: Record<string, ApiTool>) => {
+            await tools.draft_terms!.execute(termsArgs);
+            return "Done.";
+          },
+        );
+      await step(message, undefined, {
+        prepare: draft,
+        status: kind === "address" ? 400 : 200,
+      });
+      if (kind === "address") {
+        expect(io.model).toHaveBeenCalledTimes(calls);
+        expect(workspace.disclosure).toBeUndefined();
+        expect(posts).toEqual([]);
+        return;
+      }
+      const prepare = workspace.disclose(workspace.disclosure!, message);
       if (kind === "contract") contractChange = "path";
+      if (kind === "revoked") workspace.clear();
+      if (kind === "lease") vi.setSystemTime((clock += 120001));
       if (kind === "scope") {
         const held = await acquireRun(visitor, id);
         if (!held || held === "busy") throw Error("No run");
         held.run.connections[1]!.scopes = "poppy:read";
         expect(await releaseRun(visitor, held)).toBe(true);
       }
-      const invoke = kind === "revoked" || kind === "lease";
-      if (invoke)
-        io.model.mockImplementationOnce(
-          async (_p, _m, tools: Record<string, ApiTool>) => {
-            if (kind === "revoked") workspace.clear();
-            else vi.setSystemTime((clock += 120001));
-            expect(await tools.prepare_terms!.execute(termsArgs)).toEqual({
-              sent: false,
-            });
-            return "Done.";
-          },
-        );
       await step(message, undefined, {
         prepare,
-        status: invoke ? 200 : 400,
+        status: 400,
       });
       expect(posts).toEqual([]);
     });
@@ -4240,21 +4485,30 @@ it("uses one real adapter step and renders terms from PAP rather than model pros
         1,
         "",
         undefined,
-        "prepare_terms",
+        "draft_terms",
       ).json();
       res.output[0].arguments = JSON.stringify(termsArgs);
       return Response.json(res);
     });
     try {
-      const saved = await step(termsMessage, undefined, {
-        prepare: workspace.prepare("propose_transfer", termsMessage),
+      clock -= 31_000;
+      await step(termsMessage, undefined, {
+        prepare: workspace.draft(
+          "propose_transfer",
+          transferSchema,
+          termsMessage,
+        ),
       });
-      expect(posts).toEqual([termsArgs]);
       expect(wire).toHaveLength(1);
       expect(JSON.parse(wire[0]!).tools).toMatchObject([
-        { name: "prepare_terms" },
+        { name: "draft_terms" },
       ]);
       expect(wire[0]).not.toMatch(/access-cedar|refresh-cedar|Poppy-Approval/);
+      const card = workspace.disclosure!;
+      const saved = await step(termsMessage, undefined, {
+        prepare: workspace.disclose(card, termsMessage),
+      });
+      expect(posts).toEqual([termsArgs]);
       expect(saved.asking).toHaveProperty("approve");
       expect(JSON.stringify(visible)).toContain("Mira");
     } finally {
@@ -4265,19 +4519,14 @@ it("uses one real adapter step and renders terms from PAP rather than model pros
 
 it("rechecks the exact selection after transport preparation but before dispatch", async () => {
   await withPreparation(async (step, _id, workspace, posts) => {
+    const card = await stageDisclosure(step, workspace, termsMessage);
     const normal = io.transport.getMockImplementation()!;
     io.transport.mockImplementation(async (...args: unknown[]) => {
       if (args[0] === `${c}/api/transfer`) workspace.clear();
       return normal(...args);
     });
-    io.model.mockImplementationOnce(
-      async (_p, _m, tools: Record<string, ApiTool>) => {
-        await tools.prepare_terms!.execute(termsArgs);
-        return "Done.";
-      },
-    );
     const saved = await step(termsMessage, undefined, {
-      prepare: workspace.prepare("propose_transfer", termsMessage),
+      prepare: workspace.disclose(card, termsMessage),
       status: 400,
     });
     expect(posts).toEqual([]);
@@ -4287,7 +4536,11 @@ it("rechecks the exact selection after transport preparation but before dispatch
 
 it("consumes a ticket on abstention and does not expose tools on replay", async () => {
   await withPreparation(async (step, _id, workspace, posts) => {
-    const prepare = workspace.prepare("propose_transfer", termsMessage);
+    const prepare = workspace.draft(
+      "propose_transfer",
+      transferSchema,
+      termsMessage,
+    );
     io.model.mockResolvedValueOnce("Done.");
     const saved = await step(termsMessage, undefined, { prepare });
     expect(saved.asking).toBeUndefined();
@@ -4548,12 +4801,18 @@ it.each([
 });
 
 it("exposes only the selected bank's read, never carries its authority into a follow-up", async () => {
-  await banksRun(async (step) => {
-    await step("Consulta mi saldo actual.");
+  await banksRun(async (step, id) => {
+    const initial = await step("Consulta mi saldo actual.");
     expect(reads).toEqual([]);
     expect(io.discover).not.toHaveBeenCalled();
-    const run = await step("El de Cedar. Míralo ahora.", c);
-    expect(offered).toEqual([["read_balance", "calculate"]]);
+    const workspace = new NativeWorkspace();
+    const cedarSelection = workspace.select({ id, run: initial }, c);
+    const run = await step("El de Cedar. Míralo ahora.", c, {
+      native: cedarSelection,
+    });
+    expect(offered).toEqual([
+      ["list_reads", "suggest_company", "call_read", "calculate"],
+    ]);
     expect(reads).toEqual([c]);
     expect(run.history.at(-1)?.accounts).toContain(c);
     const next = await step(
@@ -4568,9 +4827,10 @@ it("exposes only the selected bank's read, never carries its authority into a fo
     await step(refresh);
     expect(reads).toEqual([]);
     expect(io.discover).not.toHaveBeenCalled();
-    await step(refresh, c);
+    await step(refresh, c, { native: cedarSelection });
     expect(reads).toEqual([c]);
-    await step("Now check Aster", a);
+    const asterSelection = workspace.select({ id, run: next }, a);
+    await step("Now check Aster", a, { native: asterSelection });
     expect(reads).toEqual([a]);
   });
 });
@@ -4583,8 +4843,10 @@ it("does not opt in through the message body; pairs the same selection with the 
     expect(offered[0]).toContain("propose_transfer");
     expect(reads).toEqual([c]);
   });
-  await banksRun(async (step) => {
-    await step(message, c);
+  await banksRun(async (step, id) => {
+    const run = (await loadRun(visitor, id))!.run;
+    const native = new NativeWorkspace().select({ id, run }, c);
+    await step(message, c, { native });
     expect(offered[0]).not.toContain("propose_transfer");
     expect(reads).toEqual([c]);
   });
@@ -4594,7 +4856,11 @@ it("does not opt in through the message body; pairs the same selection with the 
 // lookup at the selected bank. A pinned origin is not an intent check.
 it("bounds an eager model by Company but not by intent within that Company", async () => {
   await banksRun(async (step, id) => {
-    const run = await step("Don't check anything. What did I just say?", c);
+    const initial = (await loadRun(visitor, id))!.run;
+    const first = new NativeWorkspace().select({ id, run: initial }, c);
+    const run = await step("Don't check anything. What did I just say?", c, {
+      native: first,
+    });
     expect(reads).toEqual([c]);
     expect(io.discover).toHaveBeenCalledTimes(1);
     const native = new NativeWorkspace().select({ id, run }, c);
@@ -4610,12 +4876,14 @@ it("bounds an eager model by Company but not by intent within that Company", asy
 
 it("does not confer account access by selecting a Company", async () => {
   await banksRun(
-    async (step) => {
-      const run = await step("Read my balance", c);
+    async (step, id) => {
+      const initial = (await loadRun(visitor, id))!.run;
+      const native = new NativeWorkspace().select({ id, run: initial }, c);
+      const run = await step("Read my balance", c, { native });
       expect(reads).toEqual([]);
       expect(run.asking).toHaveProperty("signin");
       expect(run.connections[1]!.resume).toBeUndefined();
-      await step("Yes", c, { status: 400 });
+      await step("Yes", c, { native, status: 400 });
       expect(io.discover).not.toHaveBeenCalled();
     },
     (run) => {
@@ -4624,10 +4892,141 @@ it("does not confer account access by selecting a Company", async () => {
   );
 });
 
+it("starts ordinary read consent only after explicit user action on a Native missing-scope question", async () => {
+  await banksRun(
+    async (_, id) => {
+      const before = (await loadRun(visitor, id))!.run;
+      const nativeRead = new NativeWorkspace().select({ id, run: before }, c);
+      const bind = vi.fn();
+      const browser = { ...caller, signIns: { ...caller.signIns, bind } };
+      const send = (message: string) =>
+        nativeChatTurn(
+          {
+            conversation: id,
+            requireConversation: true,
+            nativeRead,
+            read: async () => ({
+              message,
+              provider: "openai-compatible",
+              model: "gpt-6-luna",
+              apiKey: "unused-fixture",
+            }),
+          },
+          browser,
+        );
+      for (const mock of [io.model, io.ask, io.discover, io.transport])
+        mock.mockClear();
+      let refusal: unknown;
+      io.model.mockImplementationOnce(
+        async (_p, _m, tools: Record<string, ApiTool>) => {
+          const { reads: available } = (await tools.list_reads!.execute(
+            {},
+          )) as {
+            reads: { name: string; ref: string }[];
+          };
+          const balance = available.find(
+            ({ name }) => name === "read_balance",
+          )!;
+          refusal = await tools.call_read!.execute({
+            ref: balance.ref,
+            args: "{}",
+          });
+          return "The balance is unavailable.";
+        },
+      );
+      const blocked = await send("Read my balance");
+      expect(blocked.status).toBe(200);
+      expect(refusal).toMatchObject({
+        error: "insufficient_scope",
+        sent: false,
+        missing: ["poppy:read"],
+      });
+      expect(blocked.body).not.toHaveProperty("signIn");
+      const { question } = blocked.body as { question: Question };
+      const offered = question.choices[0]!.answer;
+      expect(offered).toEqual({ signin: { company: c, access: "read" } });
+      if (!("signin" in offered)) throw Error("Missing sign-in choice");
+      const pending = (await loadRun(visitor, id))!.run;
+      expect(pending.asking).toEqual(offered);
+      expect(pending.connections[1]!.resume).toBeUndefined();
+      expect(pending.connections.every(({ auth }) => !auth)).toBe(true);
+      expect(bind).not.toHaveBeenCalled();
+      expect(io.discover.mock.calls.map(([url]) => url)).toEqual([c]);
+      expect(io.transport.mock.calls.map(([url]) => url)).toEqual([
+        `${c}/poppy/openapi.json`,
+      ]);
+
+      io.transport.mockClear();
+      io.discover.mockClear();
+      expect((await send("Yes")).status).toBe(400);
+      const unchanged = (await loadRun(visitor, id))!.run;
+      expect(unchanged.asking).toEqual(offered);
+      expect(unchanged.connections).toEqual(pending.connections);
+      expect(bind).not.toHaveBeenCalled();
+      expect(io.discover).not.toHaveBeenCalled();
+      expect(io.transport).not.toHaveBeenCalled();
+
+      // The explicit button uses the ordinary account action, not Native chat.
+      const started = await accountAction(
+        {
+          conversation: id,
+          requireConversation: true,
+          read: async () => ({
+            action: "signin",
+            ...offered.signin,
+            said: true,
+          }),
+        },
+        browser,
+      );
+      expect(started).toMatchObject({
+        status: 200,
+        body: { consentVersion: 1 },
+      });
+      const url = new URL((started.body as { url: string }).url);
+      expect(`${url.origin}${url.pathname}`).toBe(`${c}/oauth/authorize`);
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        response_type: "code",
+        scope: "poppy:read",
+        prompt: "consent",
+        code_challenge_method: "S256",
+      });
+      const saved = (await loadRun(visitor, id))!.run;
+      const { auth, ...grant } = saved.connections[1]!;
+      expect(auth).toMatchObject({
+        issuer: c,
+        scopes: "poppy:read",
+        resumeId: null,
+      });
+      expect(url.searchParams.get("state")).toBe(auth!.state);
+      expect(url.searchParams.get("code_challenge")).toBe(
+        createHash("sha256").update(auth!.verifier).digest("base64url"),
+      );
+      expect(bind.mock.calls).toEqual([[auth!.state]]);
+      expect(saved.asking).toBeUndefined();
+      expect(grant).toEqual(pending.connections[1]);
+      expect(saved.connections[0]).toEqual(before.connections[0]);
+      expect(io.model).toHaveBeenCalledTimes(1);
+      expect(io.ask).not.toHaveBeenCalled();
+      expect(io.discover.mock.calls.map(([url]) => url)).toEqual([c]);
+      expect(io.transport.mock.calls.map(([url]) => url)).toEqual([
+        `${c}/poppy/openapi.json`,
+      ]);
+    },
+    (run) => {
+      run.connections[1]!.scopes = "poppy:write";
+    },
+  );
+});
+
 it("forgets locally without a reader, model or service and retires old selections and tickets", async () => {
   await withPreparation(async (step, id, workspace, posts) => {
     const native = workspace.selection!;
-    const ticket = workspace.prepare("propose_transfer", termsMessage);
+    const ticket = workspace.draft(
+      "propose_transfer",
+      transferSchema,
+      termsMessage,
+    );
     const previous = (await loadRun(visitor, id))!.run;
     expect(previous.history.length).toBeGreaterThan(0);
     const calls = [io.model, io.ask, io.transport, io.discover].map(
@@ -4701,48 +5100,29 @@ it("keeps a wider Native dialogue under the same lease and forgets it on the use
   }
 });
 
-it.each([false, true])(
-  "CR15: compaction rollback after failure, deferred %s",
-  async (deferred) => {
-    const summary = vi
-      .spyOn(await import("./observed-model"), "summarize")
-      .mockResolvedValue({ whole: true, text: "Test summary." });
-    try {
-      await withPreparation(async (step, id, workspace, posts) => {
-        const held = await acquireRun(visitor, id);
-        if (!held || held === "busy") throw Error("No lease");
-        seedDialogue(held.run);
-        await releaseRun(visitor, held);
-        const before = (await loadRun(visitor, id))!.run.history.length;
-        const prepare = deferred
-          ? workspace.offer("propose_transfer", transferSchema, termsMessage)
-          : workspace.prepare("propose_transfer", termsMessage);
-        io.model.mockImplementationOnce(
-          async (_p, _m, tools: Record<string, ApiTool>) => {
-            await tools.prepare_terms!.execute(termsArgs);
-            return "Done.";
-          },
-        );
-        const saved = await step(termsMessage, undefined, {
-          prepare,
-          status: 502,
-        });
-        console.log(
-          "PROBE",
-          deferred,
-          before,
-          saved.history.length,
-          posts.length,
-          summary.mock.calls.length,
-          saved.summary?.text,
-        );
-        expect(saved.history.length).toBe(before);
-      }, "failure");
-    } finally {
-      summary.mockRestore();
-    }
-  },
-);
+it("CR15: compaction rollback after failure", async () => {
+  const summary = vi
+    .spyOn(await import("./observed-model"), "summarize")
+    .mockResolvedValue({ whole: true, text: "Test summary." });
+  try {
+    await withPreparation(async (step, id, workspace, posts) => {
+      const held = await acquireRun(visitor, id);
+      if (!held || held === "busy") throw Error("No lease");
+      seedDialogue(held.run);
+      await releaseRun(visitor, held);
+      const card = await stageDisclosure(step, workspace, termsMessage);
+      const before = (await loadRun(visitor, id))!.run.history.length;
+      const saved = await step(termsMessage, undefined, {
+        prepare: workspace.disclose(card, termsMessage),
+        status: 502,
+      });
+      expect(posts).toHaveLength(1);
+      expect(saved.history.length).toBe(before);
+    }, "failure");
+  } finally {
+    summary.mockRestore();
+  }
+});
 
 function seedDialogue(run: Run) {
   run.history.push(
@@ -4910,8 +5290,10 @@ it("withholds an in-flight read result from the model when selection is withdraw
 
 it("refuses a decision even with no open question and keeps the pending terms", async () => {
   await banksRun(
-    async (step) => {
-      const saved = await step("Yes", c, { status: 400 });
+    async (step, id) => {
+      const initial = (await loadRun(visitor, id))!.run;
+      const native = new NativeWorkspace().select({ id, run: initial }, c);
+      const saved = await step("Yes", c, { native, status: 400 });
       expect(saved.connections[0]!.operations?.pending?.state).toBe("proposed");
       expect(io.discover).not.toHaveBeenCalled();
       expect(offered).toEqual([]);
@@ -4932,22 +5314,26 @@ it("refuses a decision even with no open question and keeps the pending terms", 
 });
 
 it("rejects nonlocal, stale, noncanonical or pending turns before consuming the question", async () => {
-  await banksRun(async (step) => {
+  await banksRun(async (step, id) => {
+    const initial = (await loadRun(visitor, id))!.run;
+    const native = new NativeWorkspace().select({ id, run: initial }, a);
     for (const [company, dev] of [
       [a, false],
       [`${a}/path`, true],
       ["https://unknown.example", true],
     ] as const) {
       expect(
-        (await step("Read", company, { dev, status: 400 })).history,
+        (await step("Read", company, { native, dev, status: 400 })).history,
       ).toEqual([]);
       expect(io.discover).not.toHaveBeenCalled();
       expect(offered).toEqual([]);
     }
   });
   await banksRun(
-    async (step) => {
-      const run = await step("Yes", c, { status: 400 });
+    async (step, id) => {
+      const initial = (await loadRun(visitor, id))!.run;
+      const native = new NativeWorkspace().select({ id, run: initial }, c);
+      const run = await step("Yes", c, { native, status: 400 });
       expect(run.asking).toEqual({ which_company: [a, c] });
       expect(run.waiting).toBe("Read my balance");
       expect(io.discover).not.toHaveBeenCalled();

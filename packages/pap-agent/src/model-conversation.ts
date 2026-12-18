@@ -29,6 +29,7 @@ type ModelTurn = Pick<
   | "message"
   | "asked"
   | "typed"
+  | "modelSignal"
   | "stream"
 > & {
   scope: Pick<HeldTurn["scope"], "stage" | "trace" | "context" | "did">;
@@ -58,7 +59,10 @@ export async function answerConversation(
   const stream =
     options.proposalOnly || options.discardProse ? undefined : turn.stream;
   const discard = () => options.proposalOnly || options.discardProse?.();
-  const signal = scopeLossSignal(run);
+  const scopeSignal = scopeLossSignal(run);
+  const signal = turn.modelSignal
+    ? AbortSignal.any([scopeSignal, turn.modelSignal])
+    : scopeSignal;
   scope.stage = "provider";
   if (!signal.aborted && scope.did.before) stream?.line(scope.did.before);
   let ran = false;

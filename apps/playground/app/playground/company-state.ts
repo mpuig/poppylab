@@ -29,7 +29,8 @@ import { labCompanies, labCompany } from "./companies";
 export type CompanyRef = { origin: string; name: string };
 
 /** A proposal as the page holds it (see `use-playground.ts`). */
-export type Operation = ReviewOperation & GuideOperation;
+export type Operation = ReviewOperation &
+  GuideOperation & { reviewTag?: string; answeredPrompt?: true };
 
 /** At most this many Companies in one conversation, as the server holds. */
 export { MAX_CONNECTIONS as MAX_COMPANIES } from "@poppy-lab/pap-agent/connections";
@@ -67,6 +68,8 @@ export type CompanyState = CompanyRef & {
   company?: DiscoveredCompany;
   signInEligible: boolean;
   signedIn: boolean;
+  /** The server still has a sign-in or turn in progress. */
+  authPending?: boolean;
   scopes: string;
   /** Goes up with each completed sign-in there. */
   consentVersion: number;
@@ -156,6 +159,7 @@ export function companyFromView(
     ...(company ? { company } : {}),
     signInEligible: view.signInEligible === true,
     signedIn,
+    ...(view.authPending === true || pending ? { authPending: true } : {}),
     scopes: view.scopes ?? "",
     consentVersion: view.consentVersion ?? 0,
     ...(view.recovery?.error ? { recovery: view.recovery.error } : {}),
@@ -221,6 +225,7 @@ export function afterTurn(
   data: {
     signInEligible?: boolean;
     signedIn?: boolean;
+    authPending?: boolean;
     scopes?: string;
     recovery?: { error?: string };
     operations?: Operation[];
@@ -238,6 +243,8 @@ export function afterTurn(
     skills: data.skills ?? [],
     direct: directView(data),
   };
+  if (data.authPending === true) next.authPending = true;
+  else delete next.authPending;
   if (data.recovery?.error) next.recovery = data.recovery.error;
   else delete next.recovery;
   return next;
@@ -264,6 +271,7 @@ export function signedOut(company: CompanyState): CompanyState {
     direct: directView(),
   };
   delete next.signingIn;
+  delete next.authPending;
   delete next.grantId;
   delete next.grantRecord;
   delete next.statements;

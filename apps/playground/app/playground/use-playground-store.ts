@@ -20,6 +20,7 @@ import {
   CONVERSATION,
   type ChatReply,
   type InstructionShown,
+  type NativeDisclosure,
   type PageMessage,
 } from "./playground-state";
 
@@ -54,6 +55,12 @@ export function usePlaygroundStore() {
   const [missing, setMissing] = useState(false);
   const named = (): Record<string, string> =>
     current.current ? { [CONVERSATION]: current.current } : {};
+  // Undefined allows a contextual default; null is the user's explicit clear.
+  const [nativeCompany, setNativeCompany] = useState<string | null>();
+  const [nativeDisclosure, setNativeDisclosure] = useState<{
+    preview: NativeDisclosure;
+    model: ModelConfig;
+  }>();
   const [modelConfig, setModelConfig] = useState<ModelConfig>(initialModel);
   const configureModel = useCallback(
     (config: ModelConfig) => setModelConfig(config),
@@ -125,6 +132,7 @@ export function usePlaygroundStore() {
     setChatLog((old) =>
       [...old, ...answerLines(data, from)].slice(-LOG_LIMITS.lines),
     );
+  const [forgetMemoryStatus, setForgetMemoryStatus] = useState("");
   const [sending, setSending] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
   /** The next message starts a Direct Conversation with this Company. */
@@ -188,6 +196,10 @@ export function usePlaygroundStore() {
     named,
     modelConfig,
     configureModel,
+    nativeCompany,
+    setNativeCompany,
+    nativeDisclosure,
+    setNativeDisclosure,
     companies,
     setCompanies,
     shownCompanies,
@@ -223,6 +235,8 @@ export function usePlaygroundStore() {
     takeSummary,
     addTrace,
     addAnswerLines,
+    forgetMemoryStatus,
+    setForgetMemoryStatus,
     sending,
     setSending,
     accountBusy,

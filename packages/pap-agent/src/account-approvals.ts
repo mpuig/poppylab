@@ -40,7 +40,7 @@ import {
   confirmedApprovalSummary,
   validateOperation,
 } from "./operation-validation";
-import { shownOperation } from "./shown-operation";
+import { shownDecision, shownOperation } from "./shown-operation";
 import { coveredBy, notCovered } from "./standing-instructions";
 import {
   readInstructionAuthority,
@@ -389,7 +389,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     transitionOperation(op, { kind: "declined" });
     return json(
       {
-        operation: shownOperation(op),
+        operation: shownDecision(op, run),
         trace: said(`Operation ${op.state} · revision ${op.revision}`),
       },
       { headers: { "Cache-Control": "no-store" } },
@@ -1041,7 +1041,7 @@ async function decideOn(request: AccountRequest, hour: ApprovalReservation) {
     );
   return json(
     {
-      operation: shownOperation(op),
+      operation: shownDecision(op, run),
       trace: said(`Operation ${op.state} · revision ${op.revision}`),
       // What the page shows now, with that question's words changed.
       ...(settled ? { history: shownTranscript(run) } : {}),

@@ -2,6 +2,8 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createIdentity, type ApiTool } from "@poppy-lab/pap-client";
 import { chatTurn } from "./chat";
+import * as chatAnswers from "./chat-answers";
+import * as chatModelPolicy from "./chat-model-policy";
 import { connected } from "./company-fixture";
 import { isReading, readingAnswer, readingSent } from "./reading-fixture";
 import { routingAnswer } from "./routing-fixture";
@@ -101,9 +103,10 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-type Input =
+type Input = (
   | { message: string; company?: string }
-  | { answer: { company: string } | { together: string[] } };
+  | { answer: { company: string } | { together: string[] } }
+) & { provider?: "free" | "anthropic" };
 type Step = (input: Input, status?: number) => Promise<Run>;
 const conversation = (
   reverse: boolean,
@@ -140,10 +143,10 @@ const conversation = (
               conversation: held.id,
               requireConversation: true,
               read: async () => ({
-                ...input,
                 companies: true,
                 provider: "anthropic",
                 apiKey: "unused-fixture",
+                ...input,
               }),
             },
             caller,
@@ -280,6 +283,57 @@ it("does not consume an unrelated prompt even when it has no retained input", as
       expect(io.answer).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each(["anthropic", "free"] as const)(
+  "only classifies model use for free admission (provider: %s)",
+  async (provider) => {
+    const classify = vi.spyOn(chatModelPolicy, "modelUseFor");
+    try {
+      await conversation(
+        false,
+        () => {},
+        async (step) => {
+          await step({ message: "Check my status", company: a, provider });
+          const free = provider === "free";
+          expect(classify).toHaveBeenCalledTimes(free ? 1 : 0);
+          // Free is unavailable in this fixture. It falls back to demo, which
+          // neither reads the message with a model nor contacts this Company.
+          expect(io.ask).toHaveBeenCalledTimes(free ? 0 : 1);
+          expect(io.answer).toHaveBeenCalledTimes(free ? 0 : 1);
+          expect(reads).toEqual(free ? [] : [a]);
+        },
+      );
+    } finally {
+      classify.mockRestore();
+    }
+  },
+);
+
+it("asks a fresh invitation without previewing question priority when there is no Company offer", async () => {
+  const preview = vi.spyOn(chatAnswers, "asksAfter");
+  try {
+    await conversation(
+      false,
+      () => {},
+      async (step) => {
+        io.connect.mockImplementationOnce(async (connection: Connection) => {
+          connection.conversation = {
+            id: "fixture-thread",
+            endpoint: `${a}/conversation`,
+            seen: [],
+            invitation: { event: "fixture-invitation" },
+          };
+          return {};
+        });
+        const run = await step({ message: "Check my status", company: a });
+        expect(run.asking).toEqual({ invitation: a });
+        expect(preview.mock.calls.length).toBe(0);
+      },
+    );
+  } finally {
+    preview.mockRestore();
+  }
 });
 
 it("revises an explicitly targeted other task only with a structured follow-on", async () => {

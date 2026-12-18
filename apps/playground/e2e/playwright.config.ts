@@ -31,5 +31,18 @@ export default defineConfig({
     locale: "es-ES",
     timezoneId: "Europe/Madrid",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Independent server lifetimes keep the two conversations within the
+  // ordinary development chat capacity window. Never raise the runtime cap.
+  projects: [
+    {
+      name: "chromium",
+      testIgnore: "local-native.e2e.ts",
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "chromium-native",
+      testMatch: "local-native.e2e.ts",
+      use: { ...devices["Desktop Chrome"] },
+    },
+  ],
 });

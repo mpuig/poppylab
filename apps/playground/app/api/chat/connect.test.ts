@@ -1929,6 +1929,20 @@ describe("which Company a message is for", () => {
     });
   });
 
+  it("does not send the Company name when a connect-only offer is accepted after separate discovery", async () => {
+    const run = await conversation([food]);
+    run.asking = {
+      connect: { company: food, name: "Lantern Noodle Bar", asked: "" },
+    };
+    const turn = await press({ answer: { connect: food } });
+    expect(turn.answer.text).toBe(
+      "This conversation is already connected to Lantern Noodle Bar.",
+    );
+    expect(carried()).toEqual([]);
+    expect(model).not.toHaveBeenCalled();
+    expect(run.asking).toBeUndefined();
+  });
+
   describe("with a model selected", () => {
     const key = { provider: "anthropic", apiKey: "sk-test-not-a-secret-4242" };
 

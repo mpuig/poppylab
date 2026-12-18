@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connected } from "./company-fixture";
-import { nativeDiscovery, nativeReadDiscovery } from "./native-discovery";
+import {
+  nativeDiscovery,
+  nativeReadDiscovery,
+  nativePairDiscovery,
+} from "./native-discovery";
 import type { Held } from "./runs";
 
 const origin = "https://private-origin.example";
@@ -382,7 +386,9 @@ describe("nativeReadDiscovery", () => {
     });
     return held;
   }
-  async function listReads(frame: ReturnType<typeof nativeReadDiscovery>) {
+  async function listReads(
+    frame: Pick<ReturnType<typeof nativeReadDiscovery>, "list">,
+  ) {
     return (await frame.list.execute({})) as {
       services: Array<{
         ref: string;
@@ -392,6 +398,44 @@ describe("nativeReadDiscovery", () => {
       }>;
     };
   }
+
+  it("consumes the pair attempt without evaluating malformed or duplicate refs", async () => {
+    const getter = vi.fn();
+    for (const invalid of [
+      (refs: string[]) => ({ refs: refs.slice(1) }),
+      (refs: string[]) => ({ refs: [...refs, refs[0]] }),
+      (refs: string[]) => ({ refs: [refs[0], refs[0]] }),
+      (refs: string[]) => ({ refs: [refs[0], "unknown"] }),
+      (refs: string[]) => ({ refs: new Proxy(refs, {}) }),
+      (refs: string[]) => ({
+        refs: Object.defineProperty([...refs], 0, { get: getter }),
+      }),
+      () => Object.defineProperty({}, "refs", { get: getter }),
+      (refs: string[]) => ({ refs, query: "x" }),
+    ]) {
+      const frame = nativePairDiscovery(readFixture(), operations);
+      const { services } = await listReads(frame);
+      const refs = services.map(({ ref }) => ref);
+      expect(frame.claim(invalid(refs))).toBeUndefined();
+      expect(frame.claim({ refs })).toBeUndefined();
+      frame.close();
+      expect(await frame.checkpoint(other)).toBe(false);
+    }
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it("claims a pair once in host order from a null-prototype input", async () => {
+    const frame = nativePairDiscovery(readFixture(), operations);
+    const { services } = await listReads(frame);
+    const refs = services.map(({ ref }) => ref);
+    const input = Object.defineProperty(Object.create(null), "refs", {
+      value: refs,
+    });
+    expect(frame.claim(input)).toEqual([other, origin]);
+    expect(frame.claim(input)).toBeUndefined();
+    expect(await listReads(frame)).toEqual({ services: [] });
+    expect(frame.current()).toBe(true);
+  });
 
   it("projects only authorized connected services in run order without I/O", async () => {
     const fetch = vi.fn(() => {

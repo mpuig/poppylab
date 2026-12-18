@@ -83,6 +83,21 @@ export function blockedApiPaths(
   ];
 }
 
+/** Turn-local, non-executable descriptions. No credentials or API responses. */
+export type InspectedProposals = {
+  url: string;
+  contract: string;
+  json: string;
+  options: readonly {
+    operation: string;
+    schema: ApiTool["schema"];
+    description: string;
+  }[];
+};
+export type ReadContracts = Map<string, string> & {
+  proposals?: InspectedProposals;
+};
+
 export async function openApiConnect(
   connection: Connection,
   url: string,
@@ -90,8 +105,9 @@ export async function openApiConnect(
   sandbox: boolean,
   /** The description, when `connect` has read it already. */
   described?: unknown,
-  readContracts?: Map<string, string>,
+  readContracts?: ReadContracts,
   gate?: ProposalGate,
+  readSignal?: AbortSignal,
 ): Promise<Record<string, ApiTool>> {
   const company = connection.company!;
   const profile = companyProfile(company);
@@ -165,6 +181,7 @@ export async function openApiConnect(
         // An error body of the Company's own is kept on the error, so the
         // chat can show a number from it (never its words).
         const response = await papRequest(connection, target, method, body, {
+          ...(method === "GET" && readSignal ? { readSignal } : {}),
           errorBody: true,
           beforeSend: () => {
             gate?.beforeSend();
@@ -321,8 +338,33 @@ export async function openApiConnect(
         throw Error("Unavailable proposal definition");
       return { [gate.operation]: tool };
     }
-    for (const [name, tool] of Object.entries(tools))
-      if (tool.readOnly === true) readContracts?.set(name, contract);
+    if (readContracts) {
+      const options = [];
+      for (const [operation, tool] of Object.entries(tools)) {
+        if (tool.readOnly === true) readContracts.set(operation, contract);
+        else if (!sandbox && tool.readOnly === undefined)
+          options.push({
+            operation,
+            schema: tool.schema,
+            description: tool.description,
+          });
+      }
+      // Keep the complete menu or none; never retain a live tool or a callback.
+      if (
+        options.length &&
+        options.length <= 24 &&
+        Buffer.byteLength(JSON.stringify(options)) <= 24000
+      ) {
+        const json = JSON.stringify(spec);
+        if (Buffer.byteLength(json) <= 256000)
+          readContracts.proposals = {
+            url,
+            contract,
+            json,
+            options: structuredClone(options),
+          };
+      }
+    }
   }
   return tools;
 }

@@ -362,6 +362,8 @@ export const bankPaths: Record<string, unknown> = {
                 limit_cents: cents(),
                 month: {
                   type: "string",
+                  description:
+                    "Budget month in YYYY-MM format, without a day or time.",
                   pattern: "^20[0-9]{2}-(0[1-9]|1[0-2])$",
                 },
                 idempotency_key: idempotencySchema,

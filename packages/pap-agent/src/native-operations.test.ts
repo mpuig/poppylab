@@ -337,33 +337,97 @@ it.each(demos.flatMap((demo) => [false, true].map((lost) => ({ demo, lost }))))(
           conversation: id,
           body: { text: "Checked." },
         };
+        expect(() => workspace.draftFromContract("Draft")).toThrow();
         scriptWarmRead();
         expect(await warmRead()).toMatchObject(successfulRead);
         expect(calls).toContain(`GET ${demo.read}`);
         const message = "Prepare the change for review.";
         const count = calls.length;
+        const catalog = !lost;
+        if (catalog && demo.name === "juniper") {
+          for (const duplicates of [false, true]) {
+            const prompt = duplicates
+              ? "Draft both changes."
+              : "What could I change?";
+            model.mockImplementationOnce(
+              async (_p, _m, t: Record<string, ApiTool>) => {
+                if (duplicates) {
+                  const [first, second] = Object.values(t);
+                  await Promise.all([first!.execute({}), second!.execute({})]);
+                }
+                return "Already submitted.";
+              },
+            );
+            const unresolved = await turn(prompt, {
+              nativePrepare: workspace.draftFromContract(prompt),
+            });
+            expect(unresolved.status).toBe(200);
+            expect(JSON.stringify(unresolved.body)).not.toContain(
+              "Already submitted.",
+            );
+            expect(workspace.disclosure).toBeUndefined();
+            expect(calls).toHaveLength(count);
+            expect(posts).toHaveLength(0);
+          }
+        }
+        const offered = (t: Record<string, ApiTool>) =>
+          Object.values(t).find((tool) =>
+            tool.description.includes(`"operation":"${demo.operation}"`),
+          )!;
         model.mockImplementationOnce(
           async (_p, _m, t: Record<string, ApiTool>) => {
-            await t.draft_terms!.execute({ ...demo.args });
+            if (catalog) {
+              expect(
+                Object.keys(t).every((name) => /^draft_\d+$/.test(name)),
+              ).toBe(true);
+              expect(offered(t).schema).toEqual(tools[demo.operation]!.schema);
+            }
+            await (catalog ? offered(t) : t.draft_terms!).execute({
+              ...demo.args,
+            });
             return "Draft.";
           },
         );
         const draftReply = await turn(message, {
-          nativePrepare: workspace.draft(
-            demo.operation,
-            tools[demo.operation]!.schema,
-            message,
-          ),
+          nativePrepare: catalog
+            ? workspace.draftFromContract(message)
+            : workspace.draft(
+                demo.operation,
+                tools[demo.operation]!.schema,
+                message,
+              ),
         });
         expect(draftReply.status).toBe(200);
         expect(calls).toHaveLength(count);
-        const card = workspace.disclosure!;
+        let card = workspace.disclosure!;
+        if (catalog && demo.name === "juniper") {
+          const prior = await workspace.previewDraft(card);
+          const edit = "Keep Saturday.";
+          model.mockImplementationOnce(
+            async (_p, _m, t: Record<string, ApiTool>) => {
+              await t.local_draft!.execute({});
+              await t.draft_terms!.execute({ ...demo.args });
+              return "Edited.";
+            },
+          );
+          const edited = await turn(edit, {
+            nativePrepare: workspace.redraft(prior, edit),
+          });
+          expect(edited.status).toBe(200);
+          expect(() => workspace.disclose(prior, "Share")).toThrow();
+          card = workspace.disclosure!;
+          expect(card.post).toBeUndefined();
+        }
         expect(JSON.parse(card.payload)).toEqual(demo.args);
         const confirm = "Share these details.";
+        expect(card.operation).toBe(demo.operation);
+        if (catalog) expect(() => workspace.disclose(card, confirm)).toThrow();
         await expect(
           workspace.previewPost(card, specUrl, {}),
         ).rejects.toThrow();
-        const reviewed = await workspace.previewPost(card, specUrl, document);
+        const reviewed = catalog
+          ? await workspace.previewDraft(card)
+          : await workspace.previewPost(card, specUrl, document);
         const body =
           demo.name === "lantern" ? { slot_id: demo.args.slot_id } : demo.args;
         expect(reviewed.post!.url).toBe(origin + demo.path);

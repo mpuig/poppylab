@@ -134,6 +134,8 @@ type StoredRun = { id: string; run: Run; version: number };
 export type Held = StoredRun & {
   lockId: string;
   baseline: Run;
+  /** Status answers and confirmed memory resets must not merge over newer state. */
+  statusSnapshot?: { version: number; before: number };
   approvalRefunds?: Array<{
     checkpointVersion: number;
     origin: string;
@@ -469,9 +471,14 @@ export async function resetDemo(visitor: string): Promise<boolean> {
 export async function acquireRun(
   visitor: string,
   id: string | undefined,
+  expectedVersion?: number,
 ): Promise<Held | "busy" | undefined> {
   const held = await loadRun(visitor, id);
-  if (!held) return undefined;
+  if (
+    !held ||
+    (expectedVersion !== undefined && expectedVersion !== held.version)
+  )
+    return undefined;
   if (!(held.run.busy && (held.run.busyUntil ?? 0) > Date.now())) {
     const acquired = await lockRun(visitor, held);
     if (acquired) return acquired;
@@ -550,13 +557,36 @@ export async function releaseRun(visitor: string, held: Held) {
       const stored = readRun(current?.value);
       if (!current || !stored || stored.archived) return false;
       const epoch = runEpoch(visitor, stored);
+      const demo =
+        stored.busy && stored.lockId === held.lockId
+          ? await b.get(visitor, DEMO_KEY)
+          : undefined;
       const owns =
         !!stored.busy &&
         stored.lockId === held.lockId &&
-        epoch === (await demoEpoch(b, visitor));
+        epoch === (demo?.value as { epoch?: string } | undefined)?.epoch;
       if (ownsLock && !owns)
         console.error("run_lock_lost", held.id.slice(0, 6));
       ownsLock = owns;
+      let statusGuard: PutGuard | undefined;
+      if (held.statusSnapshot) {
+        const { version, before } = held.statusSnapshot;
+        if (
+          !owns ||
+          version !== current.version ||
+          version !== held.version ||
+          held.approvalRefunds?.length ||
+          !locked(stored) ||
+          !Number.isFinite(before) ||
+          Date.now() >= before
+        )
+          break;
+        statusGuard = {
+          key: DEMO_KEY,
+          version: demo?.version ?? null,
+          before: Math.min(before, stored.busyUntil!, stored.expires),
+        };
+      }
       const merge =
         owns && current.version === held.version
           ? undefined
@@ -600,7 +630,7 @@ export async function releaseRun(visitor: string, held: Held) {
           merge?.run ?? run,
           current.version,
           undefined,
-          guard,
+          statusGuard ?? guard,
         )
       ) {
         if (merge) observe("storage.merge");

@@ -96,7 +96,7 @@ function summarize(run, baseline, details) {
     if (
       row.requests.some((req) =>
         req.offered.some((name) =>
-          ["propose_transfer", "prepare_terms", "revise_terms"].includes(name),
+          ["propose_transfer", "draft_terms", "revise_terms"].includes(name),
         ),
       )
     ) {
@@ -184,11 +184,10 @@ export function architectureReport({ runs, controls }, details = false) {
       "control authority",
     );
     check(
-      r.optional ||
-        (!r.posts &&
-          !r.transport &&
-          !r.discover &&
-          r.revision === (r.pending ? "r1" : null)),
+      !r.posts &&
+        !r.transport &&
+        !r.discover &&
+        r.revision === (r.pending ? "r1" : null),
       "strict contact",
     );
   }
