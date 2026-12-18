@@ -53,6 +53,8 @@ export type NodeCompanyOptions<
   env?: Readonly<Record<string, string | undefined>>;
   /** Optional store override; defaults to `vault(key, () => emptyState<State>())`. */
   store?: Store<State>;
+  /** Optional DPoP nonce provider forwarded to `createCompany`. */
+  dpopNonces?: NonNullable<Parameters<typeof createCompany>[1]>["dpopNonces"];
 };
 
 export type NodeCompanyResult = {
@@ -72,7 +74,12 @@ export type NodeCompanyResult = {
 export function createNodeCompany<
   State extends InitializableState<State> = CompanyState,
 >(
-  def: CompanyDefinition<State>,
+  def:
+    | CompanyDefinition<State>
+    | ((context: {
+        local: boolean;
+        origin: string;
+      }) => CompanyDefinition<State>),
   options: NodeCompanyOptions<State>,
 ): NodeCompanyResult {
   const env = options.env ?? process.env;
@@ -88,13 +95,15 @@ export function createNodeCompany<
   const passwordHash = options.passwordEnvVar
     ? env[options.passwordEnvVar]
     : undefined;
-  const app = createCompany(def, {
+  const definition = typeof def === "function" ? def({ local, origin }) : def;
+  const app = createCompany(definition, {
     origin,
     store: options.store ?? vault(options.key, () => emptyState<State>()),
     isolation,
     fetchJson: (url) => protocolRequest(url, {}, allowed),
     ...(local ? { httpClients: [`${agentOrigin}/agent/client.json`] } : {}),
     ...(passwordHash ? { passwordHash } : {}),
+    ...(options.dpopNonces ? { dpopNonces: options.dpopNonces } : {}),
   });
   return { app, origin, port, hostname, isolation, local };
 }

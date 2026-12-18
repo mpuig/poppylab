@@ -168,7 +168,12 @@ export default tseslint.config(
           paths: [
             {
               name: "@poppy-lab/pap-core",
-              importNames: ["labSites", "labCatalog"],
+              importNames: [
+                "labSites",
+                "labCatalog",
+                "LAB_COMPANIES",
+                "companyById",
+              ],
               message: labListMessage,
             },
           ],

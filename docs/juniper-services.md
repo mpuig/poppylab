@@ -1,6 +1,6 @@
 # Juniper service foundation
 
-Juniper's first vertical slice, not complete Poppy conformance.
+Originally Juniper's first vertical slice; Juniper now implements full Poppy 1.0 conformance and Operations v3 (see [poppy-1.0.md](poppy-1.0.md)).
 
 ## Working customer journey
 

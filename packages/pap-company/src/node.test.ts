@@ -128,4 +128,37 @@ describe("createNodeCompany", () => {
       domain: "books.example.com",
     });
   });
+
+  it("passes resolved local/origin context to a definition factory and rejects malformed password hashes", () => {
+    let seenContext: { local: boolean; origin: string } | undefined;
+    const result = createNodeCompany(
+      (context) => {
+        seenContext = context;
+        return acme;
+      },
+      {
+        key: "acme",
+        defaultPort: 4800,
+        defaultDomain: "acme.localhost",
+        env: {},
+        store: memoryStore(),
+      },
+    );
+    expect(result.local).toBe(true);
+    expect(seenContext).toEqual({
+      local: true,
+      origin: "http://acme.localhost:4800",
+    });
+
+    expect(() =>
+      createNodeCompany(acme, {
+        key: "acme",
+        defaultPort: 4800,
+        defaultDomain: "acme.localhost",
+        passwordEnvVar: "ACME_PASSWORD_HASH",
+        env: { ACME_PASSWORD_HASH: "not-a-valid-scrypt-hash" },
+        store: memoryStore(),
+      }),
+    ).toThrow(/passwordHash/);
+  });
 });
