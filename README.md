@@ -68,6 +68,19 @@ To try [two Companies in one request](docs/chat-workspace.md#several-companies-i
 
 Follow a bill request from speech or text through sign-in and approval in the [architecture guide](docs/architecture.md). It explains what Jev and the language model can suggest, what the runtime checks, and how Iris remembers a task across turns.
 
+```mermaid
+flowchart LR
+  subgraph Personal["Personal Agent side (Iris)"]
+    UI["apps/playground<br/>apps/voice-demo"] --> Channel["pap-channel<br/>/api/v1"]
+    Channel --> Agent["pap-agent<br/>+ llm-adapters"]
+    Agent --> Client["pap-client<br/>Discovery · Auth · DPoP"]
+  end
+  subgraph Companies["Company side (PAP 1.0)"]
+    Gateway["pap-company<br/>Gateway · Operations v3 · MCP"] --> Apps["Juniper · Lantern · Harborline<br/>Northwind · Fernwick · your demo"]
+  end
+  Client <-->|"PAP 1.0 + Operations v3"| Gateway
+```
+
 - **Discovery and access.** The [protocol client](packages/pap-client) discovers Company endpoints and handles signed Sessions, OAuth, and DPoP-bound tokens. Sign-in starts with read access. Permission to propose changes is separate from approval.
 - **Approvals.** Under [Operations v3](spec/1.0/extensions-operations.md), the Company supplies the terms and revision. Iris asks for approval unless an account-specific standing instruction covers the change. If the outcome is unknown, retry the same approval instead of requesting a new change.
 - **Privacy.** Direct Conversation messages stay out of model prompts. If an account changes during an unresolved approval, Iris can still check the outcome without exposing the previous account’s details to the model. See [data retention](https://poppylab.dev/privacy).
