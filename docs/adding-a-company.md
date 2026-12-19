@@ -58,6 +58,8 @@ Environment overrides supported out of the box:
 - `HOST` — bind address (defaults to `127.0.0.1`).
 - `COMPANY_ISOLATION` — `"visitor"` or `"shared"` (overrides `defaultIsolation`, which itself defaults to `"shared"`).
 
+You can also pass a factory `({ local, origin }) => myCompany({ portal: local })` as the first argument when your `CompanyDefinition` depends on whether the host is local (as `apps/juniper/src/node.ts` does), and an optional `dpopNonces` provider in options when requiring RFC 9449 DPoP nonces.
+
 ## 2. Cloudflare Workers (`createWorkerCompany`)
 
 For a Durable Object deployment on Cloudflare Workers, pass the same `CompanyDefinition` to `createWorkerCompany`:

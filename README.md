@@ -107,7 +107,7 @@ pnpm --filter @poppy-lab/lantern check:storage # Local Durable Object restart an
 pnpm spec:drift                             # Compare the pinned spec with upstream
 ```
 
-See the [documentation index](docs/README.md) for implementation notes and the [Cloudflare deployment guide](docs/portable-runtime.md#deployment-notes-when-ready) for hosting. Pushing to `main` does not deploy the lab. Run [production checks](.github/workflows/production-checks.yml) after deployment.
+See the [documentation index](docs/README.md) for implementation notes, [adding a Company](docs/adding-a-company.md) to build a new PAP 1.0 Company or demo with `@poppy-lab/pap-company`, and the [Cloudflare deployment guide](docs/portable-runtime.md#deployment-notes-when-ready) for hosting. Pushing to `main` does not deploy the lab. Run [production checks](.github/workflows/production-checks.yml) after deployment.
 
 ## License
 
