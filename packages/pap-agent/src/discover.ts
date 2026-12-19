@@ -116,16 +116,33 @@ export async function discover(
     response.headers.set("Retry-After", "60");
     return response;
   }
-  const limited =
-    publicMode() &&
-    (await overBudget(
-      clientAddress(request),
-      await browserUser(await jar(), true),
-      "discover",
-    ));
-  if (limited) return toResponse(limited);
+  // Counted before the first `await`: requests that arrive together would
+  // otherwise all pass the check above before any of them is counted.
   activeRequests += 1;
   requestsInWindow += 1;
+  const counted = windowStarted;
+  /** A request the budget turns away discovers nothing, so it isn't counted. */
+  const giveBack = () => {
+    activeRequests -= 1;
+    if (windowStarted === counted) requestsInWindow -= 1;
+  };
+  let limited: Awaited<ReturnType<typeof overBudget>> | false;
+  try {
+    limited =
+      publicMode() &&
+      (await overBudget(
+        clientAddress(request),
+        await browserUser(await jar(), true),
+        "discover",
+      ));
+  } catch (error) {
+    giveBack();
+    throw error;
+  }
+  if (limited) {
+    giveBack();
+    return toResponse(limited);
+  }
   try {
     let body: unknown;
     try {
