@@ -4,7 +4,7 @@
  * exchange does not burn the user's approval.
  */
 import { createHash } from "node:crypto";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   assertion,
   createIdentity,
@@ -14,6 +14,8 @@ import {
 import { memoryStore } from "../memory.ts";
 import { client, origin, redirect, setup } from "./test-company.ts";
 import { DEVICE_GRANT, GRANT_MS, type Grant } from "./types.ts";
+
+afterEach(() => vi.useRealTimers());
 
 const verifier = "v".repeat(64);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -263,4 +265,40 @@ it("does not let another client burn a legitimate client's authorization code", 
     redirect_uri: redirect,
   });
   expect(issued.access_token).toBeTruthy();
+});
+
+it("refuses a code that expires while the client is being verified", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const x = await setup();
+  const code = await approveCode(x);
+  // The code's last millisecond. The client's metadata, cached as long as a
+  // code lasts, is fetched again, so the request waits for it.
+  vi.setSystemTime(x.store.value.codes![tokenHash(code)]!.expires);
+  let arrived!: () => void, release!: () => void;
+  const waiting = new Promise<void>((done) => (arrived = done));
+  const fetched = new Promise<void>((done) => (release = done));
+  x.metadata.wait = () => {
+    arrived();
+    return fetched;
+  };
+  const exchange = x.form(
+    "/oauth/token",
+    {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirect,
+      ...(await x.credentials()),
+    },
+    { DPoP: await proof(x.dpop.privateKey, `${origin}/oauth/token`, "POST") },
+  );
+  await waiting;
+  // The code expires before the request gets to it.
+  vi.setSystemTime(Date.now() + 1);
+  release();
+  const refused = await exchange;
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual({ error: "invalid_grant" });
+  expect(Object.keys(x.store.value.grants)).toHaveLength(0);
+  expect(Object.keys(x.store.value.tokens)).toHaveLength(0);
 });

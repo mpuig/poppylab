@@ -77,11 +77,11 @@ export function mountTokens(app: Hono, ctx: Ctx, codes: ObjectMap<Code>) {
     ) => c.json({ error }, 400, { "Cache-Control": "no-store" });
     let fallback = "invalid_client";
     try {
-      const now = Date.now();
+      const arrived = Date.now();
       for (const [id, t] of Object.entries(state.tokens))
-        if (t.expires < now) delete state.tokens[id];
+        if (t.expires < arrived) delete state.tokens[id];
       for (const [id, g] of Object.entries(state.grants))
-        if (g.expires < now) delete state.grants[id];
+        if (g.expires < arrived) delete state.grants[id];
       const body = (await c.req.parseBody()) as Record<string, string>;
       if (
         ![
@@ -120,7 +120,7 @@ export function mountTokens(app: Hono, ctx: Ctx, codes: ObjectMap<Code>) {
       // still needs the key it was bound to, below.
       if (body.grant_type === "refresh_token") {
         const found = state.grants[tokenHash(body.refresh_token ?? "")];
-        if (!found || found.client !== id || found.expires < now)
+        if (!found || found.client !== id || found.expires < arrived)
           throw new Error("invalid_grant");
       }
       // §4.5, section 7: a token for the MCP server may be a Bearer token,
@@ -137,6 +137,10 @@ export function mountTokens(app: Hono, ctx: Ctx, codes: ObjectMap<Code>) {
               ctx.nonceFor("token"),
             )
           : undefined;
+      // Read again, with nothing left to wait for: a code or a grant can
+      // expire while the client and its proof are being verified, and what
+      // is issued below is dated from now, not from when the request came.
+      const now = Date.now();
       if (ctx.overShare(Object.values(state.tokens), id, 2000))
         throw new Error("rate_limited");
       let refreshToken: string | undefined,
