@@ -56,6 +56,7 @@ export * from "./gateway/types.ts";
 export { addressKey } from "@poppy-lab/pap-client/core";
 export { feedbackSection } from "./gateway/feedback.ts";
 export { skillRowsHtml } from "./gateway/skills.ts";
+export { LOGO_PATH, logoUri } from "./gateway/logo.ts";
 export {
   mcpToolRowsHtml,
   mcpToolsOf,

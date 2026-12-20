@@ -48,7 +48,8 @@ GET https://food-demo.poppylab.dev/.well-known/poppy.json
   "protocol_version": "1.0",
   "organization": { // (1)
     "name": "Lantern Noodle Bar",
-    "domain": "food-demo.poppylab.dev"
+    "domain": "food-demo.poppylab.dev",
+    "logo_uri": "https://food-demo.poppylab.dev/logo.png"
   },
   "auth": {
     "issuer": "https://food-demo.poppylab.dev",
@@ -92,8 +93,8 @@ GET https://food-demo.poppylab.dev/.well-known/poppy.json
 }
 ```
 
-1. **Who it's dealing with.** The name is the Company's claim; the domain is
-   what discovery proved.
+1. **Who it's dealing with.** The name and the logo are the Company's claim;
+   the domain is what discovery proved.
 2. **What it may ask for.** Three scopes, described for the approver;
    `scope_hints` marks `orders:write` irreversible, so a read-only task can ask
    for `orders:read` alone. The third lets an agent's own browser open

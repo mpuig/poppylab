@@ -7,9 +7,11 @@
  */
 import {
   MCP_PATH,
+  logoUri,
   mcpToolRowsHtml,
   type CompanyDefinition,
 } from "@poppy-lab/pap-company";
+import { logo } from "./logo.js";
 import { accountPaths } from "./openapi.js";
 import { servicePaths } from "./service-openapi.js";
 import { operations, type Commerce } from "./operations.js";
@@ -228,10 +230,15 @@ export function juniperCompany(options: {
         data: { handoff: "unavailable", phone: PHONE, hours: PHONE_HOURS },
       },
     },
+    logo,
     discovery: (publicOrigin, publicDomain) => {
       return {
         protocol_version: "1.0",
-        organization: { name: "Juniper Market", domain: publicDomain },
+        organization: {
+          name: "Juniper Market",
+          domain: publicDomain,
+          logo_uri: logoUri(publicOrigin),
+        },
         auth: {
           issuer: publicOrigin,
           // Juniper's own scope names; PAP 1.0 defines only poppy:browser-sign-in.

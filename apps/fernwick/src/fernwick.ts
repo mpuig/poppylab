@@ -12,11 +12,13 @@ import {
   approvalRequiredResponse,
   GRANT_MS,
   MCP_PATH,
+  logoUri,
   mcpToolRowsHtml,
   TOKEN_MS,
   type CompanyDefinition,
   type CompanyMountContext,
 } from "@poppy-lab/pap-company";
+import { logo } from "./logo.ts";
 import {
   addressLine,
   EXPORT_CREDIT_PER_WH,
@@ -1013,9 +1015,14 @@ export const fernwick = {
       data: { handoff: "unavailable", fictional_company: true },
     },
   },
+  logo,
   discovery: (origin, domain) => ({
     protocol_version: "1.0",
-    organization: { name: "Fernwick Power & Light", domain },
+    organization: {
+      name: "Fernwick Power & Light",
+      domain,
+      logo_uri: logoUri(origin),
+    },
     auth: {
       issuer: origin,
       scopes: { ...scopeDescriptions, ...browserSignInScope("Fernwick") },

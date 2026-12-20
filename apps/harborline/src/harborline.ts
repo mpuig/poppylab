@@ -9,12 +9,14 @@ import {
   approvalRequiredResponse,
   GRANT_MS,
   MCP_PATH,
+  logoUri,
   mcpToolRowsHtml,
   TOKEN_MS,
   type CompanyDefinition,
   type CompanyMountContext,
   type Session,
 } from "@poppy-lab/pap-company";
+import { logo } from "./logo.ts";
 import {
   accountLast4,
   bankPersona,
@@ -1422,9 +1424,14 @@ export const harborline = {
       data: { handoff: "unavailable", fictional_company: true },
     },
   },
+  logo,
   discovery: (origin, domain) => ({
     protocol_version: "1.0",
-    organization: { name: "Harborline Bank", domain },
+    organization: {
+      name: "Harborline Bank",
+      domain,
+      logo_uri: logoUri(origin),
+    },
     auth: {
       issuer: origin,
       scopes: { ...scopeDescriptions, ...browserSignInScope("Harborline") },

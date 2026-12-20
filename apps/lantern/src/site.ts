@@ -274,7 +274,7 @@ const discoveryKeys: Array<[key: string, title: string, text: string]> = [
   [
     "organization",
     "Who we are.",
-    "Our name, and the domain this file was served from.",
+    "Our name, our logo, and the domain this file was served from.",
   ],
   [
     "auth",

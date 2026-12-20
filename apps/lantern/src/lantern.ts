@@ -12,7 +12,13 @@ import type {
   CompanyMountContext,
   Session,
 } from "@poppy-lab/pap-company";
-import { MCP_PATH, mcpToolRowsHtml, noChange } from "@poppy-lab/pap-company";
+import {
+  logoUri,
+  MCP_PATH,
+  mcpToolRowsHtml,
+  noChange,
+} from "@poppy-lab/pap-company";
+import { logo } from "./logo.ts";
 import {
   consentExpiredPage,
   consentPage,
@@ -449,9 +455,14 @@ export const lantern = {
     // Answers the User in Direct Conversations (§8.10), see agent.ts.
     direct: true,
   },
+  logo,
   discovery: (origin, domain) => ({
     protocol_version: "1.0",
-    organization: { name: "Lantern Noodle Bar", domain },
+    organization: {
+      name: "Lantern Noodle Bar",
+      domain,
+      logo_uri: logoUri(origin),
+    },
     auth: {
       issuer: origin,
       scopes: {

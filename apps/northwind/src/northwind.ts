@@ -12,8 +12,10 @@ import type {
 import {
   approvalRequiredResponse,
   MCP_PATH,
+  logoUri,
   mcpToolRowsHtml,
 } from "@poppy-lab/pap-company";
+import { logo } from "./logo.ts";
 import {
   airports,
   customers,
@@ -1763,9 +1765,14 @@ export const northwind = {
       data: { handoff: "unavailable", phone: PHONE, hours: PHONE_HOURS },
     },
   },
+  logo,
   discovery: (origin, domain) => ({
     protocol_version: "1.0",
-    organization: { name: "Northwind Air", domain },
+    organization: {
+      name: "Northwind Air",
+      domain,
+      logo_uri: logoUri(origin),
+    },
     auth: {
       issuer: origin,
       scopes: {

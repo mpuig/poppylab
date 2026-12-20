@@ -1,10 +1,11 @@
 /**
- * Discovery documents (§3, RFC 8414, RFC 9728), the tasks response (§9),
- * the OpenAPI contract and health.
+ * Discovery documents (§3, RFC 8414, RFC 9728), the Company's logo, the
+ * tasks response (§9), the OpenAPI contract and health.
  */
 import type { Hono } from "hono";
 import type { Ctx } from "./context.ts";
 import { DEVICE_ENDPOINT } from "./device.ts";
+import { mountLogo } from "./logo.ts";
 import { mountSkills } from "./skills.ts";
 import { DEVICE_GRANT } from "./types.ts";
 
@@ -16,6 +17,7 @@ export function mountDiscovery(app: Hono, ctx: Ctx) {
   app.get("/.well-known/poppy.json", (c) =>
     c.json(def.discovery(origin, new URL(origin).host), 200, cached),
   );
+  mountLogo(app, def.logo, cached);
   app.get("/.well-known/oauth-protected-resource", (c) =>
     c.json(
       {

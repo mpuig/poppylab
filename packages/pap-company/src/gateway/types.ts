@@ -710,6 +710,12 @@ export type CompanyBase = {
    * server, which offers `paths` as tools (`gateway/mcp.ts`).
    */
   discovery: (origin: string, domain: string) => Record<string, unknown>;
+  /**
+   * The Company's logo: a square PNG, in base64. The gateway serves it at
+   * `/logo.png`; `discovery` names it with `logoUri(origin)` as
+   * `organization.logo_uri` (`gateway/logo.ts`).
+   */
+  logo?: string;
   /** §9.1: tasks not offered through the protocol, for `tasks.endpoint`. */
   excludedTasks?: (origin: string) => Array<Record<string, unknown>>;
   /**

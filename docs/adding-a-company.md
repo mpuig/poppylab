@@ -60,6 +60,8 @@ Environment overrides supported out of the box:
 
 You can also pass a factory `({ local, origin }) => myCompany({ portal: local })` as the first argument when your `CompanyDefinition` depends on whether the host is local (as `apps/juniper/src/node.ts` does), and an optional `dpopNonces` provider in options when requiring RFC 9449 DPoP nonces.
 
+To give the Company a logo, set `logo` to a square PNG in base64, 512 pixels a side or more, and name it in `discovery` as `organization: { name, domain, logo_uri: logoUri(origin) }`. The gateway serves it at `/logo.png`, on Node and on Workers alike (`apps/lantern/src/logo.ts`).
+
 ## 2. Cloudflare Workers (`createWorkerCompany`)
 
 For a Durable Object deployment on Cloudflare Workers, pass the same `CompanyDefinition` to `createWorkerCompany`:
