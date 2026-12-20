@@ -10,10 +10,10 @@ This page lists Poppy Lab's results and notes for running the validator, not the
 checks. [Build a Company](build-a-company.md) says at which
 milestones to run it.
 
-## Results, 27 November 2026
+## Results, 20 December 2026
 
 Five Companies (version 1.0, Operations version 3) ran against the kit
-downloaded on 26 November 2026. Northwind ran with `--probe` set to its
+downloaded on 20 December 2026. Northwind ran with `--probe` set to its
 `/api/travel-information?topic=baggage`; the other four ran without one:
 
 | Company                                                    | Pass | Fail | Warn | Skipped |
