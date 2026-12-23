@@ -19,6 +19,11 @@ Harborline's. Every screenshot is from the live lab at
 | Iris, her agent         | Reads the accounts and the saved recipients once Elena allows it, and asks Harborline for the transfer or the payment.                                   |
 | Harborline, the company | Shows its own consent page, works out the terms and the resulting balances, moves the money once approved, and refuses a request its rules do not allow. |
 
+Harborline can tell that Iris sent the request before Elena signs in. Only
+when Elena signs in at the bank can it connect that request to her account.
+[Where Poppy fits in a bank](../banking.md) compares this with a transfer in
+the bank’s own app.
+
 ## Step by step
 
 ### 1. The accounts at Harborline

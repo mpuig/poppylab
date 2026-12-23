@@ -6,8 +6,9 @@ company decides what the agent may do. [Poppy Lab](https://poppylab.dev) is the
 working example: a personal agent, Iris, and fictional companies running the
 protocol.
 
-Business readers start at [How it works](how-it-works/README.md). Implementers
-start at [One task, request by request](one-task.md), then the Build guides.
+[How it works](how-it-works/README.md) follows the customer’s experience.
+[For businesses](for-businesses.md) explains what changes when a customer brings
+an agent. Implementers start at [One task, request by request](one-task.md).
 
 ![You ask your agent. Your agent sends signed requests to the company, and the company holds any change for approval. You sign in on the company's own page, not through the agent, and you approve the exact change in your agent. Those two things, signing in and approving, are the ones only you do.](../../apps/playground/public/learn-media/diagrams/who-talks-to-whom.svg "You ask your agent, your agent sends signed requests to the company, and only you sign in and approve.")
 
@@ -27,6 +28,15 @@ Read Learn next to the official material:
 | ------------------------------------------- | --------------------------------------------------------------------------------------- |
 | [How it works](how-it-works/README.md)      | Everyday processes, one screen at a time: who does what, and who decides.               |
 | [One task, request by request](one-task.md) | A noodle-order change, first fetch to approval, every request and response written out. |
+
+## For businesses
+
+| Page                                                          | Covers                                                                                 |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Opening your services to personal agents](for-businesses.md) | What to offer, which agents to accept and how to reuse existing services.              |
+| [Where Poppy fits in a bank](banking.md)                      | Two routes to a transfer, a bill across two companies and the controls the bank keeps. |
+| [Where Poppy fits in retail](retail.md)                       | Delivered prices, loyalty benefits, checkout and returns.                              |
+| [Where Poppy fits in travel](travel.md)                       | One delay, separate bookings and what happens when only one change succeeds.           |
 
 ## Understand
 
@@ -54,8 +64,8 @@ Read Learn next to the official material:
 | [The agent's API](agent-api.md)   | What the lab's agent offers its own client apps, and where each part is documented. |
 | [Glossary](glossary.md)           | The protocol's words in plain language, each linked to where it is explained.       |
 
-Everything here covers version 1.0 with Operations version 3. Examples come from
-the lab's fictional companies; no real account, money, food or flight is
-involved. Poppy Lab is independent and not affiliated with the protocol's
+Learn covers version 1.0 with Operations version 3. The business guides explore
+possible implementations. The walkthroughs use fictional companies and accounts;
+no real money, food or flight is involved. Poppy Lab is independent and not affiliated with the protocol's
 authors; "Personal Agent Protocol" and "Poppy" are their names.
 [Writing Learn pages](WRITING.md) holds the rules these pages follow.

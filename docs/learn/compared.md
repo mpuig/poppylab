@@ -9,6 +9,14 @@ and when a person has to say yes. It wraps the interfaces and replaces none, so
 
 ![A stack of three layers. At the top, a Personal Agent acting for a user. In the middle, Poppy, in green, settles four things: who the agent is, which user it acts for, what that user allowed, and when a person has to say yes. At the bottom, the Company's own interfaces stay as they are, OpenAPI, MCP, a support chat and the website, all listed in one document at /.well-known/poppy.json. Poppy wraps the interfaces and replaces none.](../../apps/playground/public/learn-media/diagrams/poppy-layers.svg "Poppy sits between the agent and the interfaces a Company already has, and settles four things without replacing any of them.")
 
+## A company’s own assistant
+
+An in-app assistant can use the same private API as the app. The company
+already knows the client, even if a vendor built it. Poppy gives agents the
+customer chooses a common way to discover the interfaces the company offers
+them. [Where Poppy fits in a bank](banking.md) compares both routes for the
+same transfer.
+
 ## The options side by side
 
 | Question                                                   | Public API + OAuth                                                      | MCP server                                                   | Browser automation                         | Poppy                                                                                                         |
@@ -86,6 +94,8 @@ Lantern's noodle bar, Harborline's bank and Northwind's airline.
 They can coexist. The guides say where a deployment using both can reuse an
 authorization server and operator keys, and where requirements differ, so
 neither protocol's token or signature is assumed to work in the other.
+[Where Poppy fits in retail](retail.md) shows how a store can keep its checkout
+and let a shopper’s agent compare delivery offers.
 
 ## What it costs a Company
 

@@ -156,6 +156,8 @@ other's permission: each company sees only the requests made with its own.
 - Harborline checks the reference's shape and the recipient's limit, works out
   the terms, and pays only when Elena's approval arrives for those terms.
 
+Harborline’s saved-recipient rule is a choice the bank makes. [Where Poppy fits in a bank](../banking.md#when-a-task-crosses-companies) shows another way to handle the payment, with confirmation in the bank’s own app.
+
 ## For the technical reader
 
 [Moving money](moving-money.md) follows payments and transfers at Harborline

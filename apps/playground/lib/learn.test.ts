@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -68,6 +68,12 @@ describe("learn links", () => {
       );
     for (const [from, html] of rendered) {
       for (const [, href] of html.matchAll(/href="(\/learn[^"]*)"/g)) {
+        if (href!.startsWith("/learn-media/")) {
+          expect(statSync(`public${href}`).isFile(), `${from} → ${href}`).toBe(
+            true,
+          );
+          continue;
+        }
         const [path, anchor] = href!.split("#");
         expect(rendered.has(path!), `${from} → ${href}`).toBe(true);
         if (anchor)
@@ -255,7 +261,19 @@ describe("learn links", () => {
     // An image from anywhere else is refused at build time.
     expect(() => renderMarkdown("![x](https://example.com/x.png)")).toThrow();
   });
-  it("sorts every page into one of the four kinds, and keeps the overview alone", () => {
+  it("lists business guides in reading order and links them from the overview", async () => {
+    const guides = LEARN_PAGES.filter((page) => page.group === "business");
+    expect(guides[0]?.slug).toBe("for-businesses");
+    expect(guides.map((page) => page.slug)).toEqual(
+      expect.arrayContaining(["banking", "retail", "travel"]),
+    );
+    const { html } = await renderPage(LEARN_PAGES[0]!);
+    for (const guide of guides) {
+      expect(html).toContain(`href="/learn/${guide.slug}"`);
+    }
+  });
+
+  it("groups every page except the overview and keeps navigation in reading order", () => {
     const groups = new Set<string>(LEARN_GROUPS.map((g) => g.id));
     for (const page of LEARN_PAGES) {
       if (page.slug === "") {
@@ -268,9 +286,9 @@ describe("learn links", () => {
         expect(groups.has(page.group ?? ""), page.slug).toBe(true);
       }
     }
-    // Each kind has a page, and the lab's own history is not among them.
-    for (const group of LEARN_GROUPS)
-      expect(LEARN_PAGES.some((p) => p.group === group.id)).toBe(true);
+    // The sidebar groups pages by section; the Next link uses array order.
+    const order = LEARN_PAGES.flatMap((p) => (p.group ? [p.group] : []));
+    expect(order.filter((id, i) => id !== order[i - 1])).toEqual([...groups]);
     expect(LEARN_PAGES.some((p) => p.slug === "pitfalls")).toBe(false);
   });
 

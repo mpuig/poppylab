@@ -98,6 +98,30 @@ export const LEARN_PAGES: readonly LearnPage[] = [
     group: "follow",
   },
   {
+    slug: "for-businesses",
+    file: "for-businesses.md",
+    label: "Opening services to personal agents",
+    group: "business",
+  },
+  {
+    slug: "banking",
+    file: "banking.md",
+    label: "Where Poppy fits in a bank",
+    group: "business",
+  },
+  {
+    slug: "retail",
+    file: "retail.md",
+    label: "Where Poppy fits in retail",
+    group: "business",
+  },
+  {
+    slug: "travel",
+    file: "travel.md",
+    label: "Where Poppy fits in travel",
+    group: "business",
+  },
+  {
     slug: "compared",
     file: "compared.md",
     label: "Poppy compared",
@@ -178,13 +202,12 @@ export const LEARN_PAGES: readonly LearnPage[] = [
 ];
 
 /**
- * The kinds of page, as the navigation groups them. Each is one of the four
- * kinds of documentation (Diátaxis): a process to follow, an idea to
- * understand, a task to build and a fact to look up. A page belongs to
- * exactly one, so its voice and its shape stay the same from page to page.
+ * Navigation follows reading order. Business and Understand are both
+ * explanations, grouped separately for readers making adoption decisions.
  */
 export const LEARN_GROUPS = [
   { id: "follow", label: "Follow a process" },
+  { id: "business", label: "For businesses" },
   { id: "understand", label: "Understand" },
   { id: "build", label: "Build" },
   { id: "look-up", label: "Look up" },
@@ -200,7 +223,7 @@ export type LearnPage = {
   label: string;
   /** The slug of the page this one is a subsection of. */
   parent?: string;
-  /** The kind of page, for a page with no parent; Overview has none. */
+  /** Navigation section for a page with no parent; Overview has none. */
   group?: LearnGroupId;
 };
 

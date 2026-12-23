@@ -17,16 +17,17 @@ wish they had known. Those stories belong in an article. What a page may say is 
 
 ## Four kinds of page
 
-Each page is exactly one kind, and its place in the navigation says which. If a
-section needs another kind, link to a page of that kind instead of including
-it.
+Each page is exactly one kind. The navigation splits explanations into two
+sections: **For businesses** for adoption decisions and **Understand** for
+protocol concepts. If a section needs another kind, link to a page of that
+kind instead of including it.
 
-| Kind (nav group)                | The reader wants to…                      | The page                                                            | Pages today                                                             |
-| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Follow a process** (tutorial) | Watch one thing get done, start to finish | Walks one concrete case in order, with what the reader sees         | How it works, One task, the worked examples under extensions            |
-| **Understand** (explanation)    | Know why it is built this way             | Discusses an idea, weighs alternatives, makes connections           | Poppy compared, Conversations, Approvals, Signing in, Domain extensions |
-| **Build** (how-to guide)        | Get a real job done                       | Gives the steps to reach one goal, and nothing the steps don't need | Build a Company, Build a Personal Agent, Write a domain extension       |
-| **Look up** (reference)         | Check a fact while working                | Lists the facts, in a fixed pattern, without opinion                | Glossary, Validator results, The agent's API                            |
+| Kind                            | The reader wants to…                      | The page                                                            | Pages today                                                                              |
+| ------------------------------- | ----------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Follow a process** (tutorial) | Watch one thing get done, start to finish | Walks one concrete case in order, with what the reader sees         | How it works, One task, the worked examples under extensions                             |
+| **Understand** (explanation)    | Know why it is built this way             | Discusses an idea, weighs alternatives, makes connections           | Business guides, Poppy compared, Conversations, Approvals, Signing in, Domain extensions |
+| **Build** (how-to guide)        | Get a real job done                       | Gives the steps to reach one goal, and nothing the steps don't need | Build a Company, Build a Personal Agent, Write a domain extension                        |
+| **Look up** (reference)         | Check a fact while working                | Lists the facts, in a fixed pattern, without opinion                | Glossary, Validator results, The agent's API                                             |
 
 To classify a page, or a single section, ask two questions. Does it tell the
 reader what to do, or what is true? And is the reader studying, or working?
@@ -70,6 +71,16 @@ Discursive, in the third person. It answers one question and says so first.
 - `## Go deeper` closes the page: the Follow page that shows it, the Build guide
   that applies it, the specification section that defines it.
 - No steps to carry out, no checklists, no "Try it".
+
+#### For businesses
+
+A sector guide starts with a customer request and the decision it poses for
+the business. Distinguish what the protocol defines, which services the business
+could offer and what the lab demonstrates. Name who can refuse, who approves
+and who carries out a change. Explain one trade-off and a way to test it.
+Link to [the shared guide](for-businesses.md) for common integration choices
+and to any relevant walkthroughs for evidence. A lab policy is not a protocol
+limit. [Banking](banking.md) is the first example.
 
 ### Build
 

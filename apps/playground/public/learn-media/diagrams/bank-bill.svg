@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 405" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="718" height="48" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="30.6" text-anchor="middle" font-size="16" font-weight="600" fill="#ffffff">“Pay my electricity bill from checking.”</text>
+  <path d="M360 49L360 69" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M360 77L355.5 69L364.5 69Z" fill="#0d5c4a"/>
+  <rect x="1" y="77" width="718" height="68" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="105.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Customer’s personal agent</text>
+  <text x="360" y="129.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Reads the bill, then requests payment using the amount and reference</text>
+  <line x1="172.5" y1="145" x2="172.5" y2="165" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M172.5 213L172.5 225" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M172.5 233L168 225L177 225Z" fill="#0d5c4a"/>
+  <rect x="1" y="233" width="343" height="171" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <line x1="13" y1="325" x2="332" y2="325" stroke="#c9ced5" stroke-width="1"/>
+  <text x="172.5" y="184.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <text x="172.5" y="204.25" text-anchor="middle" font-size="15" font-weight="500" fill="#0d5c4a">Permission to read bills</text>
+  <text x="172.5" y="261.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Electric utility</text>
+  <text x="172.5" y="287.25" text-anchor="middle" font-size="15" font-weight="500" fill="#171a1f">Returns the bill and its reference</text>
+  <text x="172.5" y="309.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Amount: $183.78</text>
+  <text x="172.5" y="360.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Permission to read a bill gives</text>
+  <text x="172.5" y="379.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">no access to funds.</text>
+  <line x1="547.5" y1="145" x2="547.5" y2="165" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 213L547.5 225" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 233L543 225L552 225Z" fill="#0d5c4a"/>
+  <rect x="376" y="233" width="343" height="171" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <line x1="388" y1="325" x2="707" y2="325" stroke="#c9ced5" stroke-width="1"/>
+  <text x="547.5" y="184.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <text x="547.5" y="204.25" text-anchor="middle" font-size="15" font-weight="500" fill="#0d5c4a">Permission to propose payments</text>
+  <text x="547.5" y="261.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Bank (example policy)</text>
+  <text x="547.5" y="287.25" text-anchor="middle" font-size="15" font-weight="500" fill="#171a1f">Checks the payee and amount</text>
+  <text x="547.5" y="309.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Payment: $183.78</text>
+  <rect x="390.5" y="335" width="314" height="28" rx="4" fill="#fff6d6" stroke="#f2b705" stroke-width="1"/>
+  <text x="547.5" y="354.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Customer confirms in the bank’s app</text>
+  <text x="547.5" y="388.25" text-anchor="middle" font-size="15" font-weight="500" fill="#171a1f">The bank pays and sends a receipt.</text>
+</svg>

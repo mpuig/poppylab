@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 506" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="358" height="48" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="30.25" text-anchor="middle" font-size="15" font-weight="600" fill="#ffffff">“Pay my electricity bill from checking.”</text>
+  <path d="M180 49L180 69" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M180 77L175.5 69L184.5 69Z" fill="#0d5c4a"/>
+  <rect x="1" y="77" width="358" height="88" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="105.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Customer’s personal agent</text>
+  <text x="180" y="129.4" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Reads the bill, then requests payment</text>
+  <text x="180" y="148.4" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">using the amount and reference</text>
+  <line x1="87.5" y1="165" x2="87.5" y2="185" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M87.5 233L87.5 245" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M87.5 253L83 245L92 245Z" fill="#0d5c4a"/>
+  <rect x="1" y="253" width="173" height="252" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <line x1="13" y1="405" x2="162" y2="405" stroke="#c9ced5" stroke-width="1"/>
+  <text x="87.5" y="203.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <text x="87.5" y="223.9" text-anchor="middle" font-size="14" font-weight="500" fill="#0d5c4a">Read bills</text>
+  <text x="87.5" y="288.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Electric utility</text>
+  <text x="87.5" y="323.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">Returns the bill</text>
+  <text x="87.5" y="342.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">and its reference</text>
+  <text x="87.5" y="376.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Amount: $183.78</text>
+  <text x="87.5" y="440.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Permission to read</text>
+  <text x="87.5" y="459.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">a bill gives no</text>
+  <text x="87.5" y="478.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">access to funds.</text>
+  <line x1="272.5" y1="165" x2="272.5" y2="185" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 233L272.5 245" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 253L268 245L277 245Z" fill="#0d5c4a"/>
+  <rect x="186" y="253" width="173" height="252" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <line x1="198" y1="405" x2="347" y2="405" stroke="#c9ced5" stroke-width="1"/>
+  <text x="272.5" y="203.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <text x="272.5" y="223.9" text-anchor="middle" font-size="14" font-weight="500" fill="#0d5c4a">Propose payments</text>
+  <text x="272.5" y="278.75" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Bank</text>
+  <text x="272.5" y="297.75" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">(example policy)</text>
+  <text x="272.5" y="323.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">Checks the payee</text>
+  <text x="272.5" y="342.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">and amount</text>
+  <text x="272.5" y="376.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Payment: $183.78</text>
+  <rect x="195.86" y="418" width="153.28" height="28" rx="4" fill="#fff6d6" stroke="#f2b705" stroke-width="1"/>
+  <text x="272.5" y="436.9" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">Bank app approval</text>
+  <text x="272.5" y="470.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">The bank sends</text>
+  <text x="272.5" y="489.4" text-anchor="middle" font-size="14" font-weight="500" fill="#171a1f">a receipt.</text>
+</svg>

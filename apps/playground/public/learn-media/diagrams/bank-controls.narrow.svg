@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 697" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <line x1="0" y1="1" x2="360" y2="1" stroke="#171a1f" stroke-width="1"/>
+  <text x="4" y="25" font-size="15" font-weight="600" fill="#171a1f">Which agent is calling?</text>
+  <text x="4" y="48" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Signed session header</text>
+  <text x="4" y="74" font-size="15" font-weight="400" fill="#3a4049">Bank: Verify the caller and decide</text>
+  <text x="4" y="93" font-size="15" font-weight="400" fill="#3a4049">which agents to accept.</text>
+  <line x1="0" y1="117" x2="360" y2="117" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="141" font-size="15" font-weight="600" fill="#171a1f">Whose account is it?</text>
+  <text x="4" y="164" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Account access via OAuth</text>
+  <text x="4" y="190" font-size="15" font-weight="400" fill="#3a4049">Bank: Authenticate the customer</text>
+  <text x="4" y="209" font-size="15" font-weight="400" fill="#3a4049">and check account access.</text>
+  <line x1="0" y1="233" x2="360" y2="233" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="257" font-size="15" font-weight="600" fill="#171a1f">What may the agent do?</text>
+  <text x="4" y="280" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Permissions for each action</text>
+  <text x="4" y="306" font-size="15" font-weight="400" fill="#3a4049">Bank: Separate reading an account</text>
+  <text x="4" y="325" font-size="15" font-weight="400" fill="#3a4049">from proposing a payment.</text>
+  <line x1="0" y1="349" x2="360" y2="349" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="373" font-size="15" font-weight="600" fill="#171a1f">Who approved the terms?</text>
+  <text x="4" y="396" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Approver and terms revision</text>
+  <text x="4" y="422" font-size="15" font-weight="400" fill="#3a4049">Bank: Decide when the customer</text>
+  <text x="4" y="441" font-size="15" font-weight="400" fill="#3a4049">must confirm in the bank’s app.</text>
+  <line x1="0" y1="465" x2="360" y2="465" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="489" font-size="15" font-weight="600" fill="#171a1f">May the payment proceed?</text>
+  <text x="4" y="512" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Payment request</text>
+  <text x="4" y="538" font-size="15" font-weight="400" fill="#3a4049">Bank: Apply fraud checks and limits.</text>
+  <text x="4" y="557" font-size="15" font-weight="400" fill="#3a4049">Execute or refuse the payment.</text>
+  <line x1="0" y1="581" x2="360" y2="581" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="605" font-size="15" font-weight="600" fill="#171a1f">What happened?</text>
+  <text x="4" y="628" font-size="15" font-weight="500" fill="#0d5c4a">Poppy: Request IDs and responses</text>
+  <text x="4" y="654" font-size="15" font-weight="400" fill="#3a4049">Bank: Keep the financial records</text>
+  <text x="4" y="673" font-size="15" font-weight="400" fill="#3a4049">and evidence for audit.</text>
+</svg>

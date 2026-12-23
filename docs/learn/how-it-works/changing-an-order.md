@@ -301,6 +301,8 @@ Lantern stays in charge of its own business throughout.
 - It shows the customer what her agent asked for recently, what was applied
   and who approved it.
 
+[Where Poppy fits in retail](../retail.md) looks at what a store could offer before and after checkout, from a delivery quote to a return.
+
 ## For the technical reader
 
 ![The Inspector view lists the discovery checks and the API calls of this conversation](../../../apps/playground/public/learn-media/how-it-works/changing-an-order/12-inspector.webp "The Inspector shows each check and each call, without the secrets.")

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 405" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="718" height="48" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="30.6" text-anchor="middle" font-size="16" font-weight="600" fill="#ffffff">“My flight is late. Keep my room and move my airport pickup.”</text>
+  <path d="M360 49L360 65" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M360 73L355.5 65L364.5 65Z" fill="#0d5c4a"/>
+  <rect x="1" y="73" width="718" height="68" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="100.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Personal agent</text>
+  <text x="360" y="124.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Requests late arrival for Friday’s stay and a Saturday pickup at 00:30 local time</text>
+  <line x1="172.5" y1="141" x2="172.5" y2="157" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="172.5" y="177.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <path d="M172.5 187L172.5 197" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M172.5 205L168 197L177 197Z" fill="#0d5c4a"/>
+  <rect x="1" y="205" width="343" height="122" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="172.5" y="233.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Hotel</text>
+  <text x="172.5" y="262.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Holds Friday’s room past midnight</text>
+  <line x1="13" y1="281" x2="332" y2="281" stroke="#c9ced5" stroke-width="1"/>
+  <text x="172.5" y="309.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Late arrival confirmed</text>
+  <line x1="547.5" y1="141" x2="547.5" y2="157" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="547.5" y="177.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <path d="M547.5 187L547.5 197" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 205L543 197L552 197Z" fill="#0d5c4a"/>
+  <rect x="376" y="205" width="343" height="122" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="547.5" y="233.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Car service</text>
+  <text x="547.5" y="262.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Has no driver for Saturday at 00:30</text>
+  <line x1="388" y1="281" x2="707" y2="281" stroke="#c9ced5" stroke-width="1"/>
+  <text x="547.5" y="309.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Friday pickup still booked</text>
+  <text x="360" y="371.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">“Your room is held. The pickup hasn’t changed. Shall I look for another ride?”</text>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 590" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="358" height="44" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="28.25" text-anchor="middle" font-size="15" font-weight="600" fill="#ffffff">“Move $1,000 from checking to savings.”</text>
+  <path d="M87.5 45L87.5 61" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M87.5 69L83 61L92 61Z" fill="#3a4049"/>
+  <rect x="1" y="69" width="173" height="104" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="87.5" y="95.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Bank’s own</text>
+  <text x="87.5" y="113.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">channels</text>
+  <text x="87.5" y="138.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">App, web or</text>
+  <text x="87.5" y="156.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">in-app assistant</text>
+  <line x1="87.5" y1="173" x2="87.5" y2="217" stroke="#3a4049" stroke-width="1.5"/>
+  <text x="87.5" y="234.9" text-anchor="middle" font-size="14" font-weight="600" fill="#3a4049">Existing</text>
+  <text x="87.5" y="252.9" text-anchor="middle" font-size="14" font-weight="600" fill="#3a4049">integration</text>
+  <path d="M87.5 261L87.5 297" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M87.5 305L83 297L92 297Z" fill="#3a4049"/>
+  <rect x="1" y="305" width="173" height="104" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="87.5" y="339.9" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">Bank’s private API</text>
+  <text x="87.5" y="374.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">For the bank’s</text>
+  <text x="87.5" y="392.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">own software</text>
+  <path d="M87.5 409L87.5 425" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M87.5 433L83 425L92 425Z" fill="#3a4049"/>
+  <path d="M272.5 45L272.5 61" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 69L268 61L277 61Z" fill="#0d5c4a"/>
+  <rect x="186" y="69" width="173" height="104" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="272.5" y="95.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Customer’s</text>
+  <text x="272.5" y="113.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">personal agent</text>
+  <text x="272.5" y="147.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Text or voice</text>
+  <line x1="272.5" y1="173" x2="272.5" y2="208" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="272.5" y="225.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Poppy</text>
+  <text x="272.5" y="243.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Discovery, sessions</text>
+  <text x="272.5" y="261.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">and sign-in</text>
+  <path d="M272.5 270L272.5 297" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 305L268 297L277 297Z" fill="#0d5c4a"/>
+  <rect x="186" y="305" width="173" height="104" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="272.5" y="330.9" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">Interfaces the</text>
+  <text x="272.5" y="348.9" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">bank offers agents</text>
+  <text x="272.5" y="374.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">API, MCP server,</text>
+  <text x="272.5" y="392.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">chat or website</text>
+  <path d="M272.5 409L272.5 425" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 433L268 425L277 425Z" fill="#0d5c4a"/>
+  <rect x="1" y="433" width="358" height="156" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="456.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Bank controls on both routes</text>
+  <text x="180" y="476.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Identity, permissions, approvals,</text>
+  <text x="180" y="494.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">fraud checks, limits and audit</text>
+  <line x1="17" y1="511" x2="343" y2="511" stroke="#c9ced5" stroke-width="1"/>
+  <text x="180" y="534.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Bank services</text>
+  <text x="180" y="554.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Accounts, payments, cards,</text>
+  <text x="180" y="572.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">loans, mortgages and support</text>
+</svg>

@@ -364,6 +364,8 @@ Northwind stays in charge of its own business throughout.
 - It shows the customer what the agent asked for recently, what was applied
   and who approved it.
 
+[Where Poppy fits in travel](../travel.md) looks at a delay that affects bookings with more than one company.
+
 ## For the technical reader
 
 The Inspector view of the playground lists every check and every call behind

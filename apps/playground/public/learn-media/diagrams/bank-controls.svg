@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 405" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <text x="4" y="26" font-size="16" font-weight="600" fill="#171a1f">Payment controls</text>
+  <text x="229" y="26" font-size="16" font-weight="600" fill="#0d5c4a">What Poppy can carry</text>
+  <text x="476" y="26" font-size="16" font-weight="600" fill="#171a1f">What the bank does</text>
+  <line x1="0" y1="43" x2="720" y2="43" stroke="#171a1f" stroke-width="1"/>
+  <text x="4" y="78" font-size="15" font-weight="600" fill="#171a1f">Which agent is calling?</text>
+  <text x="229" y="78" font-size="15" font-weight="500" fill="#0d5c4a">Signed session header</text>
+  <text x="476" y="68" font-size="15" font-weight="400" fill="#3a4049">Verify the caller and decide</text>
+  <text x="476" y="87" font-size="15" font-weight="400" fill="#3a4049">which agents to accept.</text>
+  <line x1="0" y1="103" x2="720" y2="103" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="138" font-size="15" font-weight="600" fill="#171a1f">Whose account is it?</text>
+  <text x="229" y="138" font-size="15" font-weight="500" fill="#0d5c4a">Account access via OAuth</text>
+  <text x="476" y="128" font-size="15" font-weight="400" fill="#3a4049">Authenticate the customer</text>
+  <text x="476" y="147" font-size="15" font-weight="400" fill="#3a4049">and check account access.</text>
+  <line x1="0" y1="163" x2="720" y2="163" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="198" font-size="15" font-weight="600" fill="#171a1f">What may the agent do?</text>
+  <text x="229" y="198" font-size="15" font-weight="500" fill="#0d5c4a">Permissions for each action</text>
+  <text x="476" y="188" font-size="15" font-weight="400" fill="#3a4049">Separate reading an account</text>
+  <text x="476" y="207" font-size="15" font-weight="400" fill="#3a4049">from proposing a payment.</text>
+  <line x1="0" y1="223" x2="720" y2="223" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="258" font-size="15" font-weight="600" fill="#171a1f">Who approved the terms?</text>
+  <text x="229" y="258" font-size="15" font-weight="500" fill="#0d5c4a">Approver and terms revision</text>
+  <text x="476" y="248" font-size="15" font-weight="400" fill="#3a4049">Decide when the customer</text>
+  <text x="476" y="267" font-size="15" font-weight="400" fill="#3a4049">must confirm in the bank’s app.</text>
+  <line x1="0" y1="283" x2="720" y2="283" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="318" font-size="15" font-weight="600" fill="#171a1f">May the payment proceed?</text>
+  <text x="229" y="318" font-size="15" font-weight="500" fill="#0d5c4a">Payment request</text>
+  <text x="476" y="308" font-size="15" font-weight="400" fill="#3a4049">Apply fraud checks and limits.</text>
+  <text x="476" y="327" font-size="15" font-weight="400" fill="#3a4049">Execute or refuse the payment.</text>
+  <line x1="0" y1="343" x2="720" y2="343" stroke="#c9ced5" stroke-width="1"/>
+  <text x="4" y="378" font-size="15" font-weight="600" fill="#171a1f">What happened?</text>
+  <text x="229" y="378" font-size="15" font-weight="500" fill="#0d5c4a">Request IDs and responses</text>
+  <text x="476" y="368" font-size="15" font-weight="400" fill="#3a4049">Keep the financial records</text>
+  <text x="476" y="387" font-size="15" font-weight="400" fill="#3a4049">and evidence for audit.</text>
+</svg>

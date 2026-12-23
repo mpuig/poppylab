@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 405" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="718" height="44" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="28.95" text-anchor="middle" font-size="17" font-weight="600" fill="#ffffff">“Move $1,000 from checking to savings.”</text>
+  <path d="M172.5 45L172.5 61" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M172.5 69L168 61L177 61Z" fill="#3a4049"/>
+  <rect x="1" y="69" width="343" height="60" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="172.5" y="94.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Bank’s own channels</text>
+  <text x="172.5" y="115.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">App, web or in-app assistant</text>
+  <line x1="172.5" y1="129" x2="172.5" y2="156" stroke="#3a4049" stroke-width="1.5"/>
+  <text x="172.5" y="174.25" text-anchor="middle" font-size="15" font-weight="600" fill="#3a4049">Existing integration</text>
+  <path d="M172.5 182L172.5 201" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M172.5 209L168 201L177 201Z" fill="#3a4049"/>
+  <rect x="1" y="209" width="343" height="60" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="172.5" y="234.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Bank’s private API</text>
+  <text x="172.5" y="255.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">For the bank’s own software</text>
+  <path d="M172.5 269L172.5 285" fill="none" stroke="#3a4049" stroke-width="1.5"/>
+  <path d="M172.5 293L168 285L177 285Z" fill="#3a4049"/>
+  <path d="M547.5 45L547.5 61" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 69L543 61L552 61Z" fill="#0d5c4a"/>
+  <rect x="376" y="69" width="343" height="60" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="547.5" y="94.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Customer’s personal agent</text>
+  <text x="547.5" y="115.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Text or voice</text>
+  <line x1="547.5" y1="129" x2="547.5" y2="147" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="547.5" y="165.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Poppy</text>
+  <text x="547.5" y="183.25" text-anchor="middle" font-size="15" font-weight="600" fill="#0d5c4a">Discovery, sessions and sign-in</text>
+  <path d="M547.5 191L547.5 201" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 209L543 201L552 201Z" fill="#0d5c4a"/>
+  <rect x="376" y="209" width="343" height="60" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="547.5" y="234.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Interfaces the bank offers agents</text>
+  <text x="547.5" y="255.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">API, MCP server, chat or website</text>
+  <path d="M547.5 269L547.5 285" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M547.5 293L543 285L552 285Z" fill="#0d5c4a"/>
+  <rect x="1" y="293" width="718" height="111" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="360" y="316.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Bank controls on both routes</text>
+  <text x="360" y="337.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Identity, permissions, approvals, fraud checks, limits and audit</text>
+  <line x1="17" y1="349" x2="703" y2="349" stroke="#c9ced5" stroke-width="1"/>
+  <text x="360" y="372.6" text-anchor="middle" font-size="16" font-weight="600" fill="#171a1f">Bank services</text>
+  <text x="360" y="393.25" text-anchor="middle" font-size="15" font-weight="500" fill="#3a4049">Accounts, payments, cards, loans, mortgages and support</text>
+</svg>
