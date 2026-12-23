@@ -470,7 +470,9 @@ same way. After the `204`, Iris signs the conversation out.
 
 ## For the technical reader
 
-[Domain extensions](README.md) explains why the extension exists, and
+[Domain extensions](README.md) explains why the extension exists,
+[Where Poppy fits in energy and utilities](../utilities.md) shows where an
+extension fits alongside a supplier’s other interfaces, and
 [FDX: bank data through Poppy](fdx.md) follows the same pattern with JSON.
 [Write a domain extension](../write-an-extension.md) shows how to define one.
 The contract is [`poppylab.dev/espi` v1](../../extensions/espi.md), and

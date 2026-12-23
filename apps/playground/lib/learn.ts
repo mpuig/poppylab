@@ -122,6 +122,36 @@ export const LEARN_PAGES: readonly LearnPage[] = [
     group: "business",
   },
   {
+    slug: "utilities",
+    file: "utilities.md",
+    label: "Where Poppy fits in utilities",
+    group: "business",
+  },
+  {
+    slug: "insurance",
+    file: "insurance.md",
+    label: "Where Poppy fits in insurance",
+    group: "business",
+  },
+  {
+    slug: "telecom",
+    file: "telecom.md",
+    label: "Where Poppy fits in telecom",
+    group: "business",
+  },
+  {
+    slug: "healthcare",
+    file: "healthcare.md",
+    label: "Where Poppy fits in healthcare",
+    group: "business",
+  },
+  {
+    slug: "public-services",
+    file: "public-services.md",
+    label: "Where Poppy fits in public services",
+    group: "business",
+  },
+  {
     slug: "compared",
     file: "compared.md",
     label: "Poppy compared",

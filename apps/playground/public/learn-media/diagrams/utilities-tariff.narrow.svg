@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 506" font-family="'Hanken Grotesk','Helvetica Neue',Arial,sans-serif">
+  <rect x="1" y="1" width="358" height="64" rx="6" fill="#171a1f" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="28.75" text-anchor="middle" font-size="15" font-weight="600" fill="#ffffff">“Would another electricity tariff save me</text>
+  <text x="180" y="47.75" text-anchor="middle" font-size="15" font-weight="600" fill="#ffffff">money this year? Don’t switch yet.”</text>
+  <path d="M180 65L180 81" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M180 89L175.5 81L184.5 81Z" fill="#0d5c4a"/>
+  <rect x="1" y="89" width="358" height="88" rx="6" fill="#ffffff" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="180" y="116.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Personal agent</text>
+  <text x="180" y="139.4" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Reads last year’s usage summary and asks</text>
+  <text x="180" y="158.4" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">for a quote on the same consumption profile</text>
+  <line x1="87.5" y1="177" x2="87.5" y2="193" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="87.5" y="212.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <path d="M87.5 223L87.5 233" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M87.5 241L83 233L92 233Z" fill="#0d5c4a"/>
+  <rect x="1" y="241" width="173" height="176" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="87.5" y="269.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Current supplier</text>
+  <text x="87.5" y="298.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">12-month usage</text>
+  <text x="87.5" y="317.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">totals and</text>
+  <text x="87.5" y="336.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">current flat rate</text>
+  <line x1="13" y1="352" x2="162" y2="352" stroke="#c9ced5" stroke-width="1"/>
+  <text x="87.5" y="389.4" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">$1,680 / year</text>
+  <line x1="272.5" y1="177" x2="272.5" y2="193" stroke="#0d5c4a" stroke-width="1.5"/>
+  <text x="272.5" y="212.9" text-anchor="middle" font-size="14" font-weight="600" fill="#0d5c4a">Poppy session</text>
+  <path d="M272.5 223L272.5 233" fill="none" stroke="#0d5c4a" stroke-width="1.5"/>
+  <path d="M272.5 241L268 233L277 233Z" fill="#0d5c4a"/>
+  <rect x="186" y="241" width="173" height="176" rx="6" fill="#f4f6f7" stroke="#171a1f" stroke-width="1.2"/>
+  <text x="272.5" y="269.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Competing supplier</text>
+  <text x="272.5" y="298.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">Quotes that usage</text>
+  <text x="272.5" y="317.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">on an off-peak</text>
+  <text x="272.5" y="336.9" text-anchor="middle" font-size="14" font-weight="500" fill="#3a4049">tariff</text>
+  <line x1="198" y1="352" x2="347" y2="352" stroke="#c9ced5" stroke-width="1"/>
+  <text x="272.5" y="389.4" text-anchor="middle" font-size="14" font-weight="600" fill="#171a1f">$1,490 / year</text>
+  <text x="180" y="457.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">Estimated saving: $190 a year.</text>
+  <text x="180" y="476.25" text-anchor="middle" font-size="15" font-weight="600" fill="#171a1f">No contract is changed.</text>
+</svg>

@@ -8,8 +8,6 @@ The shopper names two stores. Her agent knows she buys a one-kilogram bag of who
 
 ![A shopper asks for a comparison, not a purchase. The agent requests Friday delivery quotes for the same one-kilogram bag of coffee in separate Poppy sessions. Store A quotes $18 plus $6 delivery. Store B quotes $22 including delivery. Store B costs $2 less in total. Neither store receives an order.](../../apps/playground/public/learn-media/diagrams/retail-offers.svg "The lower shelf price becomes the higher delivered price once the agent includes Friday delivery.")
 
-[Retail comparison for slides (SVG, 16:9)](../../apps/playground/public/learn-media/diagrams/retail-offers.svg)
-
 Personal Agent Protocol (Poppy) lets the agent discover the interfaces each store publishes and establish a separate session with each. The stores supply the product details, prices and delivery promises through interfaces both sides understand. Poppy doesn’t match products or rank offers.
 
 If Store B only has ground coffee, its $22 offer no longer answers the question. The agent can ask whether the shopper would accept a substitute. A lower price doesn’t make the two bags interchangeable.

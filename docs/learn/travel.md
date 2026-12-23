@@ -8,8 +8,6 @@ The flight now lands at 23:45 on Friday. The traveller expects to reach the pick
 
 ![A traveller asks an agent to arrange late check-in and move an airport pickup. In separate Poppy sessions the hotel confirms check-in after midnight, but the car service has no driver for 00:30 on Saturday. The original Friday pickup remains booked. The agent reports both results and asks whether to look for another ride.](../../apps/playground/public/learn-media/diagrams/travel-delay.svg "The hotel can confirm late arrival even when the car service cannot move the pickup.")
 
-[Travel disruption for slides (SVG, 16:9)](../../apps/playground/public/learn-media/diagrams/travel-delay.svg)
-
 Because the original ride is **still booked**, the traveller could incur a no-show fee. Before arranging another car, the agent should find out whether she can cancel the first one and at what cost.
 
 ## What personal agents change for a travel business

@@ -265,7 +265,16 @@ describe("learn links", () => {
     const guides = LEARN_PAGES.filter((page) => page.group === "business");
     expect(guides[0]?.slug).toBe("for-businesses");
     expect(guides.map((page) => page.slug)).toEqual(
-      expect.arrayContaining(["banking", "retail", "travel"]),
+      expect.arrayContaining([
+        "banking",
+        "retail",
+        "travel",
+        "utilities",
+        "insurance",
+        "telecom",
+        "healthcare",
+        "public-services",
+      ]),
     );
     const { html } = await renderPage(LEARN_PAGES[0]!);
     for (const guide of guides) {

@@ -82,8 +82,9 @@ or deleting the authorization open, so the extension chose `DELETE`.
 ## Other domains that look promising
 
 The pattern suits a domain whose standard already builds on OAuth. Two
-candidates are health records (HL7 FHIR with SMART on FHIR) and telecom accounts
-(TM Forum Open APIs). The lab has built neither.
+candidates are [healthcare](../healthcare.md) (HL7 FHIR with SMART on FHIR) and
+[telecommunications](../telecom.md) (TM Forum Open APIs). The lab has built
+neither.
 
 ## Go deeper
 

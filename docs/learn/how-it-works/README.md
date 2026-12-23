@@ -28,5 +28,5 @@ Every screenshot comes from the lab at [poppylab.dev](https://poppylab.dev),
 live or in a local copy, and its fictional companies, so each page is also a record of that process
 working end to end on the day it was captured. Nothing in them is real: no
 account, money, food, flight or electricity. For the company’s side, including
-what to offer, which controls stay with the business and how this fits in
-banking, retail and travel, see [For businesses](../for-businesses.md).
+what to offer, which controls stay with the business and how this fits across
+industries, see [For businesses](../for-businesses.md).

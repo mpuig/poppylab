@@ -37,6 +37,11 @@ Read Learn next to the official material:
 | [Where Poppy fits in a bank](banking.md)                      | Two routes to a transfer, a bill across two companies and the controls the bank keeps. |
 | [Where Poppy fits in retail](retail.md)                       | Delivered prices, loyalty benefits, checkout and returns.                              |
 | [Where Poppy fits in travel](travel.md)                       | One delay, separate bookings and what happens when only one change succeeds.           |
+| [Where Poppy fits in energy and utilities](utilities.md)      | Comparing tariffs with real usage while keeping billing and switching under control.   |
+| [Where Poppy fits in insurance](insurance.md)                 | Gathering evidence across companies and opening a claim without delegating coverage.   |
+| [Where Poppy fits in telecommunications](telecom.md)          | Roaming quotes, fault diagnostics and keeping SIM swaps and porting safe.              |
+| [Where Poppy fits in healthcare](healthcare.md)               | Scheduling visits through an agent while keeping clinical records in the portal.       |
+| [Where Poppy fits in public services](public-services.md)     | Preparing procedures and status checks while keeping legal signatures on the portal.   |
 
 ## Understand
 

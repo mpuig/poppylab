@@ -10,6 +10,8 @@ In the first case, the hotel chooses the questions, the wording and which offers
 
 Building or buying a chatbot and accepting requests from personal agents are independent decisions. The hotel can do either without doing the other.
 
+A company does not face an all-or-nothing choice. It can keep every interaction inside its own channels, open selected services to personal agents while keeping complex advice on its own app, or compete broadly as a provider that customers reach through whichever agent they use. Most organisations draw that line service by service and customer segment by segment.
+
 ## From a message to a service
 
 The same messaging app can host both conversations. What matters is who acts for the customer and how that party reaches the business.
@@ -65,6 +67,11 @@ If the hotel deliberately keeps a task out of every agent interface, it can [say
 - [Banking](banking.md): who can propose, approve and execute a payment?
 - [Retail](retail.md): what can a shopper compare before committing to an order?
 - [Travel](travel.md): what happens when one provider accepts a change and another refuses?
+- [Energy and utilities](utilities.md): how can a supplier share real usage without losing control of the contract?
+- [Insurance](insurance.md): how can an agent gather evidence and open a claim while the insurer decides coverage?
+- [Telecommunications](telecom.md): how can a carrier answer roaming and fault enquiries while keeping SIM changes safe?
+- [Healthcare](healthcare.md): how can a clinic support scheduling while keeping clinical records private?
+- [Public services](public-services.md): how can an agency help citizens prepare procedures without delegating legal signatures?
 
 ## Go deeper
 
