@@ -45,6 +45,8 @@ Both sides have to support the interface they use. An agent that doesn’t imple
 
 ## What to reuse, adapt or add
 
+![A customer reaches a company through two routes. The company’s own channels—app, web, phone or own assistant—connect directly to private APIs. A customer’s personal agent uses Poppy for discovery, agent identity, sessions and OAuth to reach published agent interfaces: API, MCP, chat or browser join. Both routes pass through shared company controls—customer sign-in, permissions, approvals, risk rules and audit—above existing deterministic business systems such as bookings, orders, billing, accounts, CRM and staff tools.](../../apps/playground/public/learn-media/diagrams/company-architecture.svg "Own channels stay on private APIs; personal agents enter through Poppy above the same controls and business systems.")
+
 | Decision     | What it means for the business                                                                                                                                   |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Reuse        | Keep the booking system, pricing rules and staff tools. The service can run without a language model.                                                            |

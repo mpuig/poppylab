@@ -261,23 +261,22 @@ describe("learn links", () => {
     // An image from anywhere else is refused at build time.
     expect(() => renderMarkdown("![x](https://example.com/x.png)")).toThrow();
   });
-  it("lists business guides in reading order and links them from the overview", async () => {
-    const guides = LEARN_PAGES.filter((page) => page.group === "business");
-    expect(guides[0]?.slug).toBe("for-businesses");
-    expect(guides.map((page) => page.slug)).toEqual(
-      expect.arrayContaining([
-        "banking",
-        "retail",
-        "travel",
-        "utilities",
-        "insurance",
-        "telecom",
-        "healthcare",
-        "public-services",
-      ]),
-    );
+  it("lists business guides as subsections under For businesses and links them from the overview", async () => {
+    const top = LEARN_PAGES.filter((page) => page.group === "business");
+    expect(top.map((page) => page.slug)).toEqual(["for-businesses"]);
+    const sectors = subsections(top[0]!);
+    expect(sectors.map((page) => page.slug)).toEqual([
+      "banking",
+      "retail",
+      "travel",
+      "utilities",
+      "insurance",
+      "telecom",
+      "healthcare",
+      "public-services",
+    ]);
     const { html } = await renderPage(LEARN_PAGES[0]!);
-    for (const guide of guides) {
+    for (const guide of [...top, ...sectors]) {
       expect(html).toContain(`href="/learn/${guide.slug}"`);
     }
   });
