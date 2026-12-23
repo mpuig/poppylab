@@ -13,7 +13,9 @@ and builds this, following these milestones, and its validator checks each one.
 The validator needs Node 22.18 or later; [Validator results](validator.md)
 shows the setup.
 
-Decide four things before you write code:
+Decide four things before you write code (for the business trade-offs behind
+these choices, see
+[Opening your services to personal agents](for-businesses.md)):
 
 | Decision              | Options                                                                    |
 | --------------------- | -------------------------------------------------------------------------- |

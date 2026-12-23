@@ -66,7 +66,7 @@ A customer asks her agent to pay an electricity bill. She grants access at each 
 
 The bank can keep confirmation in its app, as in this example. It designs that step outside the protocol. Another bank could allow the customer to approve routine payments through her agent but require a visit to its app for a new payee.
 
-With the optional [Operations extension](https://personalagentprotocol.org/docs/1.0/extensions/operations#approval), the bank can return the exact terms for approval through the agent. Two kinds of approval are possible:
+With the optional [Operations extension](operations.md), the bank can return the exact terms for approval through the agent. Two kinds of approval are possible:
 
 - **The customer approves** after reviewing the bank’s name and the terms in the agent’s interface.
 - **The agent approves** under an instruction the customer gave it, such as “Pay this utility up to $200 from checking.” The instruction must cover the terms. If the agent is unsure, it asks. The bank can refuse agent approvals.
@@ -95,9 +95,13 @@ That differs from a transfer the bank refuses because it exceeds this customer�
 
 A public branch directory tests discovery. A read-only pilot with fictional accounts tests whether a customer can share one account while keeping another private. A simulated payment can test a declined approval, changed terms or a lost response. A support pilot can test handoff to staff without enabling payments at all.
 
+## What Poppy Lab demonstrates
+
+The app confirmation, card freeze and mortgage examples above are illustrative. In Poppy Lab, the fictional Harborline Bank requires a saved payee and approval through the agent in [Moving money](how-it-works/moving-money.md) and [Paying a bill from another company](how-it-works/paying-a-bill-from-another-company.md), and declines agent approvals in [Letting the agent approve for you](how-it-works/letting-the-agent-approve-for-you.md). Those are Harborline’s policies, not limits of the protocol.
+
 ## Go deeper
 
 - [Company adoption guide](https://personalagentprotocol.org/docs/1.0/guides#company-adoption): choosing protocol capabilities.
 - [Build a Company](build-a-company.md): implementation milestones and validation.
-- [A bill payment in Poppy Lab](how-it-works/paying-a-bill-from-another-company.md): a fictional bank that requires a saved payee and approval in the agent.
 - [Bank data through an extension](extensions/fdx.md): an experimental example using FDX-shaped data.
+- [Where Poppy fits in retail](retail.md): comparing delivered prices while keeping checkout on the store’s site.

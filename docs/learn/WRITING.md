@@ -80,7 +80,8 @@ could offer and what the lab demonstrates. Name who can refuse, who approves
 and who carries out a change. Explain one trade-off and a way to test it.
 Link to [the shared guide](for-businesses.md) for common integration choices
 and to any relevant walkthroughs for evidence. A lab policy is not a protocol
-limit. [Banking](banking.md) is the first example.
+limit. [Banking](banking.md), [Retail](retail.md) and [Travel](travel.md) are
+the first examples.
 
 ### Build
 

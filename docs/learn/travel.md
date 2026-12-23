@@ -1,6 +1,6 @@
 # Where Poppy fits in travel
 
-“My flight is late. Keep my room and move my airport pickup.” The traveller has one problem, but she booked the hotel and the car separately. Can the hotel help without integrating with the car service? It can confirm that it will hold the room and leave her personal agent to arrange the ride.
+“My flight is late. Keep my room and move my airport pickup.” The traveller booked the hotel and the car separately, yet expects both to adapt. With Personal Agent Protocol (Poppy), the hotel can hold the room without integrating with the car service while her agent handles the ride.
 
 ## A delay that crosses midnight
 
@@ -10,7 +10,7 @@ The flight now lands at 23:45 on Friday. The traveller expects to reach the pick
 
 [Travel disruption for slides (SVG, 16:9)](../../apps/playground/public/learn-media/diagrams/travel-delay.svg)
 
-The hotel agrees to hold the room. The car service has no driver at the new time. The agent needs to say that the original ride is **still booked**, especially if the traveller could incur a no-show fee. Before arranging another car, it should find out whether she can cancel the first one and at what cost.
+Because the original ride is **still booked**, the traveller could incur a no-show fee. Before arranging another car, the agent should find out whether she can cancel the first one and at what cost.
 
 ## What personal agents change for a travel business
 
@@ -60,4 +60,6 @@ Compare late-arrival calls and no-shows with similar nights before the pilot. Ch
 ## Go deeper
 
 - [Opening your services to personal agents](for-businesses.md): how an existing booking system can serve a customer’s agent.
+- [Build a Company](build-a-company.md): implementation milestones and validation.
 - [Where Poppy fits in a bank](banking.md): another task with separate permissions at two companies.
+- [Where Poppy fits in retail](retail.md): comparing offers across stores without placing an order.

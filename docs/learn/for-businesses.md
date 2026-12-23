@@ -36,7 +36,7 @@ Public discovery does not grant access to a customer account. The hotel makes se
 
 - **Identity.** The hotel can [verify a signed request](https://personalagentprotocol.org/docs/1.0/spec#session-verification) against the agent’s published keys. That identifies the agent, not the guest.
 - **Admission.** The hotel [chooses which agents it accepts](https://personalagentprotocol.org/docs/1.0/spec#agent-identity). It can let an agent ask public questions but refuse it access to sign-in.
-- **Account access.** The guest can [sign in with the hotel](https://personalagentprotocol.org/docs/1.0/spec#direct-sign-in) and allow the agent to read a booking without allowing changes. The hotel enforces those [permissions](https://personalagentprotocol.org/docs/1.0/spec#scopes).
+- **Account access.** The guest can [sign in with the hotel](sign-in.md) and allow the agent to read a booking without allowing changes. The hotel enforces those [permissions](https://personalagentprotocol.org/docs/1.0/spec#scopes).
 - **Approval.** The hotel can keep confirmation on its own site. If both sides support the optional [Operations extension](operations.md), it can instead send the exact fee and terms to the agent for approval.
 
 Both sides have to support the interface they use. An agent that doesn’t implement Poppy still needs another route, such as an existing partner integration. Publishing the document doesn’t upgrade other assistants or oblige compatible ones to connect.

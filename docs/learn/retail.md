@@ -1,10 +1,10 @@
 # Where Poppy fits in retail
 
-“Compare Friday delivery prices for my usual coffee. Don’t order yet.” Can a store win the sale if the shopper never visits its product page? It can compete on the price that matters to her: what she’ll pay to get the right bag by Friday. The store can offer that quote to her personal agent and still keep checkout on its own site.
+“Compare Friday delivery prices for my usual coffee. Don’t order yet.” Can a store win the sale if the shopper never visits its product page? It can quote the delivered price to her personal agent and still keep checkout on its own site.
 
 ## What the shopper can compare
 
-The shopper names two stores. Her agent knows she buys a one-kilogram bag of whole beans. It asks each store for the same roast, size and delivery date. Store A has the lower shelf price. Store B includes delivery.
+The shopper names two stores. Her agent knows she buys a one-kilogram bag of whole beans, so it asks each store for the same roast, size and Friday delivery.
 
 ![A shopper asks for a comparison, not a purchase. The agent requests Friday delivery quotes for the same one-kilogram bag of coffee in separate Poppy sessions. Store A quotes $18 plus $6 delivery. Store B quotes $22 including delivery. Store B costs $2 less in total. Neither store receives an order.](../../apps/playground/public/learn-media/diagrams/retail-offers.svg "The lower shelf price becomes the higher delivered price once the agent includes Friday delivery.")
 
@@ -31,7 +31,7 @@ A retailer can [accept personal agents](for-businesses.md) without building a sh
 | “Order my usual bag again.”      | A fresh basket based on a previous purchase.                  | Current price, quantity, address and availability. An earlier purchase doesn’t authorize another one. |
 | “Can I return the unopened bag?” | Eligibility, return methods, fees and an estimated refund.    | Who bought it, the return window and any inspection required before a refund.                         |
 
-The store can let an agent read a product page without letting it read purchase history. It can also accept requests for a return label while reserving refund decisions for staff. A label means the item can travel back. It doesn’t mean the shopper has been credited.
+The store chooses which agents it accepts and can let an agent read a product page without letting it read purchase history. It can also accept requests for a return label while reserving refund decisions for staff. A label means the item can travel back. It doesn’t mean the shopper has been credited.
 
 ## Where UCP and checkout fit
 
@@ -55,9 +55,11 @@ Compare completed orders and margin after delivery costs with similar repeat pur
 
 The two coffee stores are illustrative. In Poppy Lab, Iris can search a compatible external store through the lab’s [UCP adapter](../extensions/ucp.md), create a guest cart and send the shopper to the merchant’s checkout. The fictional lab companies don’t serve UCP.
 
-[Changing an order](how-it-works/changing-an-order.md) shows a different part of the journey: the fictional Lantern Noodle Bar prices a change and waits for approval. [Letting the agent approve for you](how-it-works/letting-the-agent-approve-for-you.md) shows how a customer instruction can cover some changes and leave others for the customer.
+[Changing an order](how-it-works/changing-an-order.md) shows a different part of the journey: the fictional Lantern Noodle Bar prices a change and waits for approval. [Letting the agent approve for you](how-it-works/letting-the-agent-approve-for-you.md) shows how a customer instruction can cover some changes and leave others for the customer, and [Getting help from the company](how-it-works/getting-help-from-the-company.md) follows a delivery problem with Lantern’s own support agent.
 
 ## Go deeper
 
+- [Opening your services to personal agents](for-businesses.md): discovery, agent admission and reusing existing systems.
 - [Poppy and UCP interoperability](https://personalagentprotocol.org/docs/1.0/guides#mcp-and-ucp-interoperability): what the protocols can share and what each checks separately.
+- [Build a Company](build-a-company.md): implementation milestones and validation.
 - [Where Poppy fits in travel](travel.md): what happens when two providers must respond to the same customer request.

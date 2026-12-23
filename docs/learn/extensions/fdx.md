@@ -288,7 +288,9 @@ disconnecting the agent on the bank's website, ends the consent the same way.
 
 ## For the technical reader
 
-[Domain extensions](README.md) explains why the extension exists, and
+[Domain extensions](README.md) explains why the extension exists,
+[Where Poppy fits in a bank](../banking.md) shows where an extension fits
+alongside a bank’s other interfaces, and
 [ESPI: energy data through Poppy](espi.md) follows the same pattern with XML.
 [Write a domain extension](../write-an-extension.md) shows how to define one. The contract is [`poppylab.dev/fdx` v1](../../extensions/fdx.md), and
 Harborline's side is in [its design note](../../harborline-bank.md#fdx-shaped-api).

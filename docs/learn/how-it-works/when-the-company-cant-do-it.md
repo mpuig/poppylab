@@ -235,6 +235,9 @@ they could not.
   its own words.
 - It keeps the reports and decides what to do with them.
 
+[Opening your services to personal agents](../for-businesses.md) explains how
+businesses use excluded tasks and task feedback without exposing personal data.
+
 ## For the technical reader
 
 ![The Inspector lists the session, the read of Lantern's tasks with two excluded and one skill listed, and the feedback request answered with an alternative and marked §9.3](../../../apps/playground/public/learn-media/how-it-works/when-the-company-cant-do-it/08-inspector.webp "The Inspector shows the read of the tasks and the report, without the secrets.")

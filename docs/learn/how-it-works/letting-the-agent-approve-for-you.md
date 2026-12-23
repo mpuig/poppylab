@@ -309,6 +309,10 @@ Each company stays in charge of what an agent's approval is worth to it.
 - It can still refuse a request for its own reasons, whoever approves, as
   Harborline does in [Moving money](moving-money.md).
 
+[Where Poppy fits in a bank](../banking.md) and
+[Where Poppy fits in retail](../retail.md) weigh when a company might accept an
+agent’s approval and when it might require the customer to approve herself.
+
 ## For the technical reader
 
 ![The Inspector's log: applying your standing instruction, 48 dollars within your limit of 50 dollars, operation succeeded, and later standing instruction not applied, with this change it would approve more than 3 times your limit, 150 dollars, within an hour, waiting for you](../../../apps/playground/public/learn-media/how-it-works/letting-the-agent-approve-for-you/12-inspector-log.webp "The Inspector shows each time the instruction was applied and each time it left a change to Elena, here because of the hour's total.")

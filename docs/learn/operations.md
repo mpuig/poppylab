@@ -197,8 +197,8 @@ was approved, by the user or on their instruction. It doesn't prove what
 happened on the user's screen: the Company relies on the agent for that.
 
 A Company that must see the user confirm for itself, as when closing an
-account, can skip operations and have the user confirm on its website or app,
-signed in.
+account or approving a high-risk payment, can skip operations and have the user
+confirm on its website or app, signed in ([Where Poppy fits in a bank](banking.md)).
 
 ## Go deeper
 
