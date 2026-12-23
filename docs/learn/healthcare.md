@@ -35,6 +35,8 @@ Even in a [direct conversation](https://personalagentprotocol.org/docs/1.0/spec#
 
 Tasks that a clinic refuses to offer through agents, such as viewing sensitive lab results, requesting controlled prescriptions or discussing symptoms, should be [published as excluded tasks](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) with a link to the official portal or triage line. That stops agents from probing for workarounds and avoids unwanted feedback reports.
 
+Urgent symptoms and proxy access require the same care. A patient asking an agent to book an appointment for chest pain or a high fever needs immediate clinical triage, not the next routine slot. Likewise, a parent booking for a child or a carer managing an elderly relative’s visits follows the clinic’s verified proxy rules rather than an informal request from an agent.
+
 ## A pilot on appointments and preparation
 
 A clinic can pilot Poppy with public clinic information and appointment rescheduling for non-urgent visits, keeping all medical records and clinical messaging out of scope.

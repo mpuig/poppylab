@@ -35,6 +35,8 @@ Reading usage grants no right to change a contract or move money. If both sides 
 
 A supplier can reject an agent’s standing approval and require the customer to review the terms herself, or send her to its own website when local regulation requires a signed-in confirmation. Retrying a timed-out approval under Operations must not switch the contract twice.
 
+Edge cases matter in energy contracts. A customer moving home or sharing a property with two meters may need a final meter reading or a landlord’s transfer rather than a routine tariff switch. If the meter is incompatible with an off-peak tariff or a cooling-off period applies, the supplier returns those conditions in the terms or routes the request to support rather than letting the agent assume the switch can go ahead.
+
 ## A pilot without touching contracts
 
 A supplier can start with read-only billing summaries and outage status. Let signed-in customers share one meter at a time and test whether customers can revoke access immediately from the supplier’s portal.

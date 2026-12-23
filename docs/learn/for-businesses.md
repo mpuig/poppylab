@@ -46,6 +46,10 @@ Public discovery does not grant access to a customer account. The hotel makes se
 - **Account access.** The guest can [sign in with the hotel](sign-in.md) and allow the agent to read a booking without allowing changes. The hotel enforces those [permissions](https://personalagentprotocol.org/docs/1.0/spec#scopes).
 - **Approval.** The hotel can keep confirmation on its own site. If both sides support the optional [Operations extension](operations.md), it can instead send the exact fee and terms to the agent for approval.
 
+> Under [Operations v3, §8.1](https://personalagentprotocol.org/docs/1.0/extensions/operations), the company receives the agent’s statement about who approved a specific version of the terms, not an independently verifiable customer signature. When a company must witness confirmation itself (for high-risk payments, clinical consent or legal filings), it keeps that step on its own signed-in app or website.
+
+The company’s own record remains the source of truth in any dispute. If an agent summarises a price, deadline or rule inaccurately, the binding terms are what the company published and what was approved, not the agent’s summary.
+
 Both sides have to support the interface they use. An agent that doesn’t implement Poppy still needs another route, such as an existing partner integration. Publishing the document doesn’t upgrade other assistants or oblige compatible ones to connect.
 
 ## What to reuse, adapt or add

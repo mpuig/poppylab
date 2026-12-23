@@ -35,6 +35,8 @@ Even when an agency uses the optional [Operations extension](operations.md) for 
 
 Any formal filing, sworn declaration or benefit claim that requires a qualified electronic signature or national eID belongs on the agency’s own signed-in portal. Keeping those steps outside Poppy preserves the legal audit trail required by administrative law.
 
+Deadlines and changing rules make authoritative answers essential. If a grant window closes at midnight or a mandate for representing a relative has expired, the agency’s own response settles whether an appointment or status check is still valid. An agent can remind the citizen of a deadline it read earlier, but the agency’s current record always prevails.
+
 ## Learning where citizens get stuck
 
 When a citizen’s agent cannot find a way to complete an administrative task that is not listed as excluded, optional [task feedback](https://personalagentprotocol.org/docs/1.0/spec#feedback) lets the agent report the gap without sending names, national ID numbers or case references.

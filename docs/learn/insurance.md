@@ -35,6 +35,8 @@ Checking coverage or uploading evidence is different from changing a contract or
 
 An insurer can decline agent approvals and require the policyholder to approve in person, or move final settlement acceptance to its own signed-in portal when regulation or internal policy requires direct confirmation on its own site.
 
+Incomplete or conflicting evidence is common in claims. If the airline’s delay record lists a weather exclusion or the receipt exceeds the policy’s daily cap, the insurer records the claim as pending or partially covered and explains what is missing. The agent can relay the request for extra documents, but it cannot override an exclusion or promise that a claim will be paid.
+
 ## A pilot focused on claim status and intake
 
 An insurer can start with policy coverage lookups and claim status updates on a single product line, such as travel or roadside assistance. Keep settlement approvals and payouts inside existing workflows.

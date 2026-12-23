@@ -35,6 +35,8 @@ High-risk account changes, such as issuing a replacement eSIM, changing the acco
 
 For lower-risk add-ons, the optional [Operations extension](operations.md) lets the carrier present exact terms (price, duration and auto-renewal rules) and perform the activation at most once when approved. For a line fault that automated diagnostics cannot fix, the agent can [hand off to a support technician](https://personalagentprotocol.org/docs/1.0/spec#handoff).
 
+Shared family plans and corporate accounts add another boundary. A subscriber asking to add roaming or upgrade a device may not be the account holder who can authorize charges. Because the carrier enforces account roles on its own side, it can allow a member to check usage while requiring the primary holder’s sign-in and approval for any paid add-on or plan change.
+
 ## A pilot on roaming quotes and line diagnostics
 
 A carrier can start with two high-volume, read-heavy journeys: roaming cost checks and broadband outage diagnostics. Keep plan changes, SIM swaps and cancellations on existing channels during the pilot.

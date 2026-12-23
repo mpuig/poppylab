@@ -16,21 +16,9 @@ A customer planning a trip might ask her agent to compare the cost of using two 
 
 Open banking and aggregators already let customers share account data with outside tools. What stays hardest for an outside agent to copy is trust in a regulated institution and advice built on a full view of the customer. The bank can decide service by service what to open to agents and what to keep in its own channels—for example, sharing fees and balances while keeping lending or wealth advice with its own app and advisers.
 
-## Which agents the bank accepts
-
-An agent that knows the bank’s domain can read its [discovery document](https://personalagentprotocol.org/docs/1.0/spec#discovery) at `/.well-known/poppy.json`. The bank can [verify the agent’s identity](https://personalagentprotocol.org/docs/1.0/spec#session-verification) before the customer signs in. Verification alone confers no right to see a balance.
-
-For example, the bank can answer public questions from any compatible agent but [limit sign-in to agents it has reviewed](https://personalagentprotocol.org/docs/1.0/spec#agent-identity). Even an accepted agent still needs the customer’s permission to access an account.
-
 ## What changes in the bank’s technology
 
-| Component           | One way to adapt it                                                                                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core banking        | Keep the ledger, balances and payment rules. The bank executes the transfer.                                                                                         |
-| API gateway         | Publish selected services through an API described by OpenAPI or tools on a Model Context Protocol (MCP) server. Verify signed sessions before relying on them.      |
-| Identity and access | Connect existing sign-in to the agent’s request for access. Keep the agent’s identity separate from the customer’s.                                                  |
-| Digital channels    | Let the agent’s [browser join its session](https://personalagentprotocol.org/docs/1.0/spec#web-browsing) for selected web tasks, or keep them in the bank’s own app. |
-| Risk and audit      | Record which agent acted for which account, the decision on the request and the bank’s execution result.                                                             |
+A bank can [verify which agent is calling](for-businesses.md) before the customer signs in—for example, answering public fee enquiries from any compatible agent while limiting account sign-in to agents it has reviewed. Behind that door, existing banking systems do most of the work: core banking keeps the ledger and payment rules, the API gateway publishes selected OpenAPI or Model Context Protocol (MCP) interfaces, identity systems keep agent and customer identities separate, and risk and audit log every request and execution result. For selected web tasks, the bank can let the agent’s [browser join its session](https://personalagentprotocol.org/docs/1.0/spec#web-browsing) or keep them in its own app.
 
 ## Which services can a bank offer?
 
@@ -69,14 +57,7 @@ A customer asks her agent to pay an electricity bill. She grants access at each 
 
 ## Who approves the payment?
 
-The bank can keep confirmation in its app, as in this example. It designs that step outside the protocol. Another bank could allow the customer to approve routine payments through her agent but require a visit to its app for a new payee.
-
-With the optional [Operations extension](operations.md), the bank can return the exact terms for approval through the agent. Two kinds of approval are possible:
-
-- **The customer approves** after reviewing the bank’s name and the terms in the agent’s interface.
-- **The agent approves** under an instruction the customer gave it, such as “Pay this utility up to $200 from checking.” The instruction must cover the terms. If the agent is unsure, it asks. The bank can refuse agent approvals.
-
-> Under [Operations v3, §8.1](https://personalagentprotocol.org/docs/1.0/extensions/operations), the bank receives the agent’s statement about who approved a particular version of the terms. It does not receive an independently verifiable customer signature. A bank that needs to witness approval itself can use its own signed-in app or website.
+The bank can keep confirmation in its app, as in this example, or use the optional [Operations extension](operations.md) to return exact terms for approval through the agent. Under Operations, either the customer approves after reviewing the bank’s name and terms, or the agent approves under a customer instruction that covers those exact terms; the bank can refuse agent approvals at any time. Because Operations carries the agent’s statement rather than a customer signature ([§8.1](https://personalagentprotocol.org/docs/1.0/extensions/operations)), a bank that needs to witness confirmation itself keeps that step in its own app or website.
 
 ## What the bank remains responsible for
 
@@ -90,9 +71,7 @@ If an approved API request times out under Operations, the agent [retries with t
 
 ## What an unanswered request tells the bank
 
-A customer wants to raise her transfer limit for a week. The bank hasn’t listed this as an excluded task, but the agent can’t find a way to request it. If the bank accepts [task feedback](https://personalagentprotocol.org/docs/1.0/spec#feedback), the agent can report the gap without including an account number or balance. The bank could reply with a link to its limit request form.
-
-That differs from a transfer the bank refuses because it exceeds this customer’s limit. That is a transaction decision, not a missing service. If the bank never offers limit changes through agents, it can [publish that restriction](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) and point customers to its app instead.
+If a customer asks to raise her transfer limit for a week and no agent interface offers it, optional [task feedback](https://personalagentprotocol.org/docs/1.0/spec#feedback) lets the agent report the gap without account numbers or balances, and the bank can reply with a link to its form. That differs from a transfer refused for exceeding this customer’s limit (a transaction decision, not a missing service) or a task the bank deliberately [excludes in advance](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks).
 
 ## A first pilot without moving money
 
