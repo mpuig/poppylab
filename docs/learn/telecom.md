@@ -12,18 +12,18 @@ Neither provider sees the other’s quote. The home carrier can highlight what a
 
 ## What a telecom operator gains and gives up
 
-Answering roaming, billing and line-fault questions through agents can deflect high-volume support calls and let the carrier offer a tailored add-on before the customer looks elsewhere. The trade-off is easier comparison on price and lower friction when a customer checks exit fees or portability rules.
+Answering roaming, billing and line-fault questions through agents can reduce high-volume support calls and let the carrier offer a tailored add-on before the customer looks elsewhere. The trade-off is easier comparison on price and lower friction when a customer checks exit fees or number portability rules.
 
 The operator chooses which agents it accepts and which actions stay in its own app. It can expose public coverage maps and read-only plan details widely while restricting SIM changes or number porting to verified channels.
 
-## Reusing existing BSS, OSS and support systems
+## Reusing existing billing, network and support systems
 
 A carrier can [accept personal agents](for-businesses.md) on top of its existing billing, provisioning and fault-management systems.
 
 | Subscriber request                 | What the carrier could offer                                       | What stays with the carrier                                       |
 | ---------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| “What will roaming cost in Japan?” | Plan allowances, daily caps and roaming pass quotes after sign-in. | Tariff rules, fair-usage limits and billing.                      |
-| “My home broadband is down.”       | Automated line test, known outage check and a fault ticket.        | Network diagnostics, engineer dispatch and SLA credits.           |
+| “What will roaming cost in Japan?” | Plan allowances, daily caps and roaming pass quotes after sign-in. | Tariff rules, usage limits and billing.                           |
+| “My home broadband is down.”       | Automated line test, known outage check and a fault ticket.        | Network diagnostics, engineer dispatch and service credits.       |
 | “Add the 10-day roaming pass.”     | Exact price, validity window and data cap for approval.            | Provisioning, activation timing and account limits.               |
 | “Can I change my monthly plan?”    | Eligible plans, new monthly price and any early-termination fee.   | Credit checks, contract renewal terms and regulatory disclosures. |
 
@@ -31,7 +31,7 @@ Operators that already expose **TM Forum Open APIs** can map selected read and s
 
 ## Keeping SIM swaps and porting safe
 
-High-risk account changes, such as issuing a replacement eSIM, changing the account holder or starting a number port, are prime targets for account takeover. A carrier can [exclude those tasks](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) from agent interfaces and direct the subscriber to its own app or store with strong identity verification.
+High-risk account changes, such as issuing a replacement eSIM, changing the account holder or starting a number port, are common targets for fraud. A carrier can [exclude those tasks](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) from agent interfaces and direct the subscriber to its own app or store with strong identity verification.
 
 For lower-risk add-ons, the optional [Operations extension](operations.md) lets the carrier present exact terms (price, duration and auto-renewal rules) and perform the activation at most once when approved. For a line fault that automated diagnostics cannot fix, the agent can [hand off to a support technician](https://personalagentprotocol.org/docs/1.0/spec#handoff).
 
@@ -39,7 +39,7 @@ For lower-risk add-ons, the optional [Operations extension](operations.md) lets 
 
 A carrier can start with two high-volume, read-heavy journeys: roaming cost checks and broadband outage diagnostics. Keep plan changes, SIM swaps and cancellations on existing channels during the pilot.
 
-Measure call deflection on roaming and outage queries, and track whether customers who receive a clear roaming quote through an agent activate the carrier’s pass more often than before.
+Measure fewer support calls on roaming and outage queries, and track whether customers who receive a clear roaming quote through an agent activate the carrier’s pass more often than before.
 
 ## What Poppy Lab demonstrates
 

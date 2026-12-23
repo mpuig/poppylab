@@ -18,22 +18,22 @@ An insurer can draw that line product by product. It might expose policy summari
 
 ## Separating intake from coverage decisions
 
-An insurer can [accept personal agents](for-businesses.md) without exposing its underwriting engine or replacing human adjusters.
+An insurer can [accept personal agents](for-businesses.md) without exposing its pricing and risk rules or replacing human adjusters.
 
 | Policyholder request                      | What the insurer could offer                                              | What stays with the insurer                                           |
 | ----------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | “Does my policy cover a four-hour delay?” | A summary of relevant clauses, excesses and exclusions for that policy.   | Official policy wording and binding coverage interpretation.          |
 | “Open a claim for this delay.”            | A structured claim intake accepting references and supporting documents.  | Fraud screening, verification, assessment and payout decision.        |
-| “Add a named driver for the weekend.”     | A quoted endorsement with exact dates, excess and price for approval.     | Underwriting acceptance, pricing and issuing the updated certificate. |
+| “Add a named driver for the weekend.”     | A policy change quote with exact dates, excess and price for approval.    | Underwriting acceptance, pricing and issuing the updated certificate. |
 | “What is the status of my claim?”         | Current stage, missing documents and an option to reach a claims handler. | Settlement authority, escalations and regulatory record-keeping.      |
 
 For an unusual loss or a disputed assessment, the personal agent can open a [conversation with the insurer’s support agent](conversations.md) or request handoff to a claims handler. Sensitive medical or legal details that must stay private from the agent belong in a separate insurer-controlled channel.
 
 ## Who approves a policy change or settlement
 
-Checking coverage or uploading evidence is different from changing a contract or accepting a final payout. With the optional [Operations extension](operations.md), the insurer can present the exact terms of an endorsement, cancellation or settlement offer for the policyholder to approve.
+Checking coverage or uploading evidence is different from changing a contract or accepting a final payout. With the optional [Operations extension](operations.md), the insurer can present the exact terms of a policy change, cancellation or settlement offer for the policyholder to approve.
 
-An insurer can decline agent approvals and require the policyholder to approve in person, or move final settlement acceptance to its own signed-in portal when regulation or internal policy demands an insurer-witnessed confirmation.
+An insurer can decline agent approvals and require the policyholder to approve in person, or move final settlement acceptance to its own signed-in portal when regulation or internal policy requires direct confirmation on its own site.
 
 ## A pilot focused on claim status and intake
 

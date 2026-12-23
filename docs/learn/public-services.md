@@ -8,7 +8,7 @@ Citizens often abandon or resubmit applications because requirements, deadlines 
 
 ![A resident asks what documents are needed for a housing grant and wants to submit the application. In a Poppy session, the public agency lists required documents, checks eligibility criteria and reports that formal filing is excluded for agents. The resident signs in directly on the government portal with legal identity to submit and sign the application.](../../apps/playground/public/learn-media/diagrams/public-services-case.svg "The agent prepares the checklist and tracks status; legal identity and formal filing stay on the public portal.")
 
-The agency publishes formal submission as an [excluded task](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) with the exact URL of its citizen portal. The agent prepares the citizen for what is needed; only the citizen signs in with national ID and files the form.
+Publishing formal filing as an [excluded task](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks) stops the agent from attempting to submit the form and sends the citizen straight to the official portal.
 
 ## What a public agency gains and gives up
 
@@ -20,20 +20,20 @@ Agencies can mitigate that risk by returning authoritative criteria, official re
 
 A public body can [accept personal agents](for-businesses.md) for information and status tracking without changing its legal identity framework.
 
-| Citizen request                              | What the agency could offer                                             | What stays with the agency                                              |
-| -------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| “Am I eligible for this grant?”              | Structured eligibility rules, deadlines and required document lists.    | Official eligibility determination once an application is assessed.     |
-| “Book an appointment at the civil registry.” | Available office slots and confirmation after citizen sign-in.          | Identity verification at the counter and issuance of documents.         |
-| “What is the status of my case?”             | Current stage, pending documents and expected timescales after sign-in. | Case review, legal notices and administrative decisions.                |
-| “Sign and submit my tax return.”             | Excluded for agents; direct link to the authenticated citizen portal.   | Legal identity verification, electronic signature and statutory filing. |
+| Citizen request                              | What the agency could offer                                             | What stays with the agency                                           |
+| -------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| “Am I eligible for this grant?”              | Structured eligibility rules, deadlines and required document lists.    | Official eligibility determination once an application is assessed.  |
+| “Book an appointment at the civil registry.” | Available office slots and confirmation after citizen sign-in.          | Identity verification at the counter and issuance of documents.      |
+| “What is the status of my case?”             | Current stage, pending documents and expected timescales after sign-in. | Case review, legal notices and administrative decisions.             |
+| “Sign and submit my tax return.”             | Excluded for agents; direct link to the authenticated citizen portal.   | Legal identity verification, electronic signature and formal filing. |
 
-Representation, such as acting for an elderly parent or a small company, follows the agency’s existing mandate and power-of-attorney records. Poppy does not create legal representation; the agency checks whether the signed-in person is authorised to view or act on a case.
+Representation, such as acting for an elderly parent or a small company, follows the agency’s existing mandate and power-of-attorney records. Poppy does not create legal representation; the agency checks whether the signed-in person is authorized to view or act on a case.
 
 ## Why legal identity stays on the government portal
 
 Even when an agency uses the optional [Operations extension](operations.md) for low-risk actions such as booking a counter appointment, an approval under Operations is the agent’s statement about what the user approved—not an independently verifiable legal signature.
 
-Any statutory filing, declaration under penalty of perjury or benefit claim that requires a qualified electronic signature or national eID belongs on the agency’s own signed-in portal. Keeping those steps outside Poppy preserves the legal audit trail required by administrative law.
+Any formal filing, sworn declaration or benefit claim that requires a qualified electronic signature or national eID belongs on the agency’s own signed-in portal. Keeping those steps outside Poppy preserves the legal audit trail required by administrative law.
 
 ## Learning where citizens get stuck
 

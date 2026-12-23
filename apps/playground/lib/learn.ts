@@ -110,33 +110,9 @@ export const LEARN_PAGES: readonly LearnPage[] = [
     parent: "for-businesses",
   },
   {
-    slug: "retail",
-    file: "retail.md",
-    label: "Retail",
-    parent: "for-businesses",
-  },
-  {
-    slug: "travel",
-    file: "travel.md",
-    label: "Travel",
-    parent: "for-businesses",
-  },
-  {
     slug: "utilities",
     file: "utilities.md",
     label: "Energy and utilities",
-    parent: "for-businesses",
-  },
-  {
-    slug: "insurance",
-    file: "insurance.md",
-    label: "Insurance",
-    parent: "for-businesses",
-  },
-  {
-    slug: "telecom",
-    file: "telecom.md",
-    label: "Telecommunications",
     parent: "for-businesses",
   },
   {
@@ -146,9 +122,33 @@ export const LEARN_PAGES: readonly LearnPage[] = [
     parent: "for-businesses",
   },
   {
+    slug: "insurance",
+    file: "insurance.md",
+    label: "Insurance",
+    parent: "for-businesses",
+  },
+  {
     slug: "public-services",
     file: "public-services.md",
     label: "Public services",
+    parent: "for-businesses",
+  },
+  {
+    slug: "retail",
+    file: "retail.md",
+    label: "Retail",
+    parent: "for-businesses",
+  },
+  {
+    slug: "telecom",
+    file: "telecom.md",
+    label: "Telecommunications",
+    parent: "for-businesses",
+  },
+  {
+    slug: "travel",
+    file: "travel.md",
+    label: "Travel",
     parent: "for-businesses",
   },
   {

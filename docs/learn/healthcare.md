@@ -8,7 +8,7 @@ A patient often needs two things at once: an appointment slot and a way for the 
 
 ![A patient asks to book a dermatology appointment next week and share recent blood test results. In a Poppy session, the clinic checks slots and books Tuesday at 10:00, returning a link to its private patient portal. The patient uploads the clinical report directly in the clinic’s portal so sensitive results never pass through the agent.](../../apps/playground/public/learn-media/diagrams/healthcare-visit.svg "The agent handles appointment scheduling, while sensitive clinical records stay in the clinic’s own portal.")
 
-The agent handles the calendar logistics in a Poppy session and receives a link to the clinic’s patient portal. The patient signs in directly on that portal to upload the lab report, so the clinical record never passes through the agent.
+Separating the two steps lets the clinic offer convenient booking without expanding who sees clinical data.
 
 ## What a healthcare provider gains and gives up
 
@@ -27,7 +27,7 @@ A hospital, clinic or insurer can decide which services an agent may touch and w
 | “What do I need to do before the scan?”    | Standard preparation instructions for a booked procedure.                    | Patient-specific clinical advice and medical review.                |
 | “Read my biopsy results.”                  | Excluded from agent interfaces; redirect to the patient portal or clinician. | Clinical disclosure, privacy compliance and medical record custody. |
 
-When an organisation does choose to share structured health data with authorised applications, standards such as **HL7 FHIR with SMART on FHIR** already build on OAuth. A provider can expose selected FHIR scopes through a [domain extension](extensions/README.md) only to agents it has reviewed and admitted.
+When an organisation does choose to share structured health data with authorized applications, standards such as **HL7 FHIR with SMART on FHIR** already build on OAuth. A provider can expose selected FHIR scopes through a [domain extension](extensions/README.md) only to agents it has reviewed and admitted.
 
 ## Privacy in conversations and excluded tasks
 

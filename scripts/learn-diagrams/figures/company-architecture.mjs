@@ -207,7 +207,7 @@ function draw(variant) {
 
 export default {
   name: "company-architecture",
-  alt: "A customer reaches a company through two routes. The company’s own channels—app, web, phone or own assistant—connect directly to private APIs. A customer’s personal agent uses Poppy for discovery, agent identity, sessions and OAuth to reach published agent interfaces: API, MCP, chat or browser join. Both routes pass through shared company controls—customer sign-in, permissions, approvals, risk rules and audit—above existing deterministic business systems such as bookings, orders, billing, accounts, CRM and staff tools.",
+  alt: "A customer reaches a company through two routes. The company’s own channels (app, web, phone or own assistant) connect directly to private APIs. A customer’s personal agent uses Poppy for discovery, agent identity, sessions and OAuth to reach published agent interfaces: API, MCP, chat or browser join. Both routes pass through shared company controls (customer sign-in, permissions, approvals, risk rules and audit) above existing deterministic business systems such as bookings, orders, billing, accounts, CRM and staff tools.",
   caption:
     "Own channels stay on private APIs; personal agents enter through Poppy above the same controls and business systems.",
   draw,

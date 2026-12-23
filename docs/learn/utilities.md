@@ -8,7 +8,7 @@ A customer who charges an electric vehicle at night rarely knows whether a flat 
 
 ![A customer asks whether another electricity tariff would be cheaper based on last year’s usage, without switching yet. In separate Poppy sessions, the current supplier provides monthly usage totals and the current annual cost of $1,680, while a competing supplier prices the same usage profile on an off-peak tariff at $1,490. The agent reports a $190 estimated saving and makes no contract change.](../../apps/playground/public/learn-media/diagrams/utilities-tariff.svg "The agent uses last year’s usage summary to compare tariffs without switching the contract.")
 
-Each supplier runs a separate session. The current supplier sees only the request to read usage; the competing supplier sees only the consumption summary the customer chooses to share. Neither sees the other’s offer, and a comparison authorizes no switch.
+The current supplier never sees the competing quote, the competing supplier sees only the usage summary the customer shares, and comparing prices authorizes no switch.
 
 ## What an energy supplier gains and gives up
 

@@ -12,9 +12,9 @@ A bank’s own assistant can use the same private API as its app. Its developers
 
 ## What the bank gains and gives up
 
-A customer planning a trip might ask her agent to compare the cost of using two cards abroad. The bank can supply its fees at the moment she chooses a card, even if she never opens its app. But the agent chooses how to compare the offers. The bank may see a fee enquiry without knowing which card she picked or why.
+A customer planning a trip might ask her agent to compare the cost of using two cards abroad. The bank can supply its fees at the moment she chooses a card, even if she never opens its app. But the agent chooses how to compare the offers: the bank may see a fee enquiry without knowing which card she picked or why, and competition can narrow to price.
 
-The bank can make that trade-off service by service. It could publish fees, let customers share balances and keep new credit applications in its app.
+Open banking and aggregators already let customers share account data with outside tools. What stays hardest for an outside agent to copy is trust in a regulated institution and advice built on a full view of the customer. The bank can decide service by service what to open to agents and what to keep in its own channels—for example, sharing fees and balances while keeping lending or wealth advice with its own app and advisers.
 
 ## Which agents the bank accepts
 
@@ -46,7 +46,14 @@ Poppy defines how the parties interact. The bank chooses which products to offer
 
 A bank can describe a specialised financial interface through a [domain extension](https://personalagentprotocol.org/docs/1.0/spec#extensions) that both sides support. Poppy doesn’t define the financial data format or replace existing open banking obligations.
 
-Permissions do not have to be uniform across customer segments or action types. A bank can separate read-only access, reversible requests such as freezing a card, irreversible payments and excluded tasks such as adding a new payee. It can also treat retail, wealth and corporate accounts differently—for example, keeping business accounts closed to external agents, or read-only, until legal representation and signing authority can be verified.
+Permissions do not have to be the same for every action or customer segment. A bank can set different levels across retail, wealth and business accounts:
+
+| Access level         | Example action                               | Typical policy                                                                                 |
+| -------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Read only            | Balances, transactions and product fees      | Open with customer consent across personal accounts.                                           |
+| Reversible change    | Freeze a lost card or update contact details | Agent proposes; customer approves the exact terms.                                             |
+| Irreversible payment | Transfer to a saved payee or pay a bill      | Agent proposes; customer approves or confirms in the bank’s app under payment limits.          |
+| Closed to agents     | Add a new payee or move corporate funds      | Excluded for external agents, or limited to read-only until legal signing authority is proven. |
 
 ## Where the AI runs
 
@@ -89,7 +96,7 @@ That differs from a transfer the bank refuses because it exceeds this customer�
 
 ## A first pilot without moving money
 
-A public branch directory tests discovery. A read-only pilot with fictional accounts tests whether a customer can share one account while keeping another private. A simulated payment can test a declined approval, changed terms or a lost response. A support pilot can test handoff to staff without enabling payments at all.
+A bank does not need to enable live payments to learn from personal agents. It can test discovery with a public branch and fee directory, test consent and account isolation with read-only access on test accounts, or run a support pilot that hands disputed charges to staff. Simulated payments can validate declined approvals, changed terms and lost responses before any real money is at stake.
 
 ## What Poppy Lab demonstrates
 

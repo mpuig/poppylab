@@ -267,14 +267,17 @@ describe("learn links", () => {
     const sectors = subsections(top[0]!);
     expect(sectors.map((page) => page.slug)).toEqual([
       "banking",
-      "retail",
-      "travel",
       "utilities",
-      "insurance",
-      "telecom",
       "healthcare",
+      "insurance",
       "public-services",
+      "retail",
+      "telecom",
+      "travel",
     ]);
+    expect(sectors.map((page) => page.label)).toEqual(
+      [...sectors.map((page) => page.label)].sort((a, b) => a.localeCompare(b)),
+    );
     const { html } = await renderPage(LEARN_PAGES[0]!);
     for (const guide of [...top, ...sectors]) {
       expect(html).toContain(`href="/learn/${guide.slug}"`);

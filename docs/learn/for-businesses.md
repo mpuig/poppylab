@@ -6,11 +6,16 @@ What changes when a customer asks her own assistant to deal with a business? The
 
 “My flight lands after midnight. Can I still check in?” A traveller could ask the hotel’s chatbot. She could also ask her personal agent, which already has her itinerary, to check with the hotel.
 
-In the first case, the hotel chooses the questions, the wording and which offers appear alongside the answer. In the second, the hotel can help a guest who never opens its app. Her agent decides how to present the answer, perhaps alongside alternatives from other hotels.
+In the first case, the hotel chooses the questions, the wording and which offers appear alongside the answer. In the second, the hotel can help a guest who never opens its app. Her agent decides how to present the answer, perhaps alongside alternatives from other hotels. Blocking external agents keeps control of the interface, but it does not stop customers from asking their agents to compare options elsewhere.
 
 Building or buying a chatbot and accepting requests from personal agents are independent decisions. The hotel can do either without doing the other.
 
-A company does not face an all-or-nothing choice. It can keep every interaction inside its own channels, open selected services to personal agents while keeping complex advice on its own app, or compete broadly as a provider that customers reach through whichever agent they use. Most organisations draw that line service by service and customer segment by segment.
+A company does not face an all-or-nothing choice. It can keep every interaction inside its own channels, open selected services to personal agents while keeping complex advice in its own app, or serve customers broadly through whichever agent they use. Most businesses set that boundary service by service, across four levels:
+
+- **Closed.** Kept off agent interfaces altogether and published as an [excluded task](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks).
+- **Read.** Public facts, or account information shared only after the customer signs in.
+- **Propose.** The agent prepares a request and the customer approves the exact terms.
+- **Act within limits.** Routine changes handled under rules the customer and the company both accept.
 
 ## From a message to a service
 
@@ -45,7 +50,7 @@ Both sides have to support the interface they use. An agent that doesn’t imple
 
 ## What to reuse, adapt or add
 
-![A customer reaches a company through two routes. The company’s own channels—app, web, phone or own assistant—connect directly to private APIs. A customer’s personal agent uses Poppy for discovery, agent identity, sessions and OAuth to reach published agent interfaces: API, MCP, chat or browser join. Both routes pass through shared company controls—customer sign-in, permissions, approvals, risk rules and audit—above existing deterministic business systems such as bookings, orders, billing, accounts, CRM and staff tools.](../../apps/playground/public/learn-media/diagrams/company-architecture.svg "Own channels stay on private APIs; personal agents enter through Poppy above the same controls and business systems.")
+![A customer reaches a company through two routes. The company’s own channels (app, web, phone or own assistant) connect directly to private APIs. A customer’s personal agent uses Poppy for discovery, agent identity, sessions and OAuth to reach published agent interfaces: API, MCP, chat or browser join. Both routes pass through shared company controls (customer sign-in, permissions, approvals, risk rules and audit) above existing deterministic business systems such as bookings, orders, billing, accounts, CRM and staff tools.](../../apps/playground/public/learn-media/diagrams/company-architecture.svg "Own channels stay on private APIs; personal agents enter through Poppy above the same controls and business systems.")
 
 | Decision     | What it means for the business                                                                                                                                   |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -62,18 +67,18 @@ Suppose the hotel offers late arrivals but its agent-facing services give no way
 
 The hotel can reply with an [alternative](https://personalagentprotocol.org/docs/1.0/spec#alternatives), such as a link to the right form. Repeated reports can suggest a service worth adding. They don’t reveal the full conversation or measure all demand: reporting is optional.
 
-If the hotel deliberately keeps a task out of every agent interface, it can [say so in advance](https://personalagentprotocol.org/docs/1.0/spec#excluded-tasks). Agents should normally skip feedback for those tasks.
+If the hotel deliberately keeps a task out of every agent interface, publishing it in advance lets agents stop trying and normally skip feedback for that task.
 
 ## Business decisions by sector
 
 - [Banking](banking.md): who can propose, approve and execute a payment?
-- [Retail](retail.md): what can a shopper compare before committing to an order?
-- [Travel](travel.md): what happens when one provider accepts a change and another refuses?
 - [Energy and utilities](utilities.md): how can a supplier share real usage without losing control of the contract?
-- [Insurance](insurance.md): how can an agent gather evidence and open a claim while the insurer decides coverage?
-- [Telecommunications](telecom.md): how can a carrier answer roaming and fault enquiries while keeping SIM changes safe?
 - [Healthcare](healthcare.md): how can a clinic support scheduling while keeping clinical records private?
+- [Insurance](insurance.md): how can an agent gather evidence and open a claim while the insurer decides coverage?
 - [Public services](public-services.md): how can an agency help citizens prepare procedures without delegating legal signatures?
+- [Retail](retail.md): what can a shopper compare before committing to an order?
+- [Telecommunications](telecom.md): how can a carrier answer roaming and fault enquiries while keeping SIM changes safe?
+- [Travel](travel.md): what happens when one provider accepts a change and another refuses?
 
 ## Go deeper
 
