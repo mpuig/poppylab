@@ -42,7 +42,7 @@ Once the agent knows the hotel’s domain, it can read the [discovery document](
 Public discovery does not grant access to a customer account. The hotel makes separate decisions:
 
 - **Identity.** The hotel can [verify a signed request](https://personalagentprotocol.org/docs/1.0/spec#session-verification) against the agent’s published keys. That identifies the agent, not the guest.
-- **Admission.** The hotel [chooses which agents it accepts](https://personalagentprotocol.org/docs/1.0/spec#agent-identity). It can let an agent ask public questions but refuse it access to sign-in.
+- **Admission.** The hotel [chooses which agents it accepts](https://personalagentprotocol.org/docs/1.0/spec#agent-identity). It can let an agent ask public questions but refuse it access to sign-in, and apply rate limits or block abuse per agent without affecting other agents.
 - **Account access.** The guest can [sign in with the hotel](sign-in.md) and allow the agent to read a booking without allowing changes. The hotel enforces those [permissions](https://personalagentprotocol.org/docs/1.0/spec#scopes).
 - **Approval.** The hotel can keep confirmation on its own site. If both sides support the optional [Operations extension](operations.md), it can instead send the exact fee and terms to the agent for approval.
 
@@ -63,7 +63,7 @@ Both sides have to support the interface they use. An agent that doesn’t imple
 | Add          | Publish the discovery document. For requests that rely on session identity, verify the agent and associate the request with the right session.                   |
 | Build or buy | A team can implement the protocol in its own gateway or use a provider. The business still decides what the gateway may expose and what its services must check. |
 
-If the only clients are applications the company already integrates individually, [an existing API may be enough](compared.md). A shared protocol becomes useful when unrelated agents need to find and use the same services.
+A company does not need to build everything at once: it can start with a static `/.well-known/poppy.json` and public read-only endpoints without touching sign-in or core systems, then add OAuth and Operations later. If the only clients are applications the company already integrates individually, [an existing API may be enough](compared.md). A shared protocol becomes useful when unrelated agents need to find and use the same services.
 
 ## What the business can learn from a missing service
 
